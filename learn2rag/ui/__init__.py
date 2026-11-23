@@ -10,10 +10,8 @@ import signal
 import socket
 import threading
 import time
-import tomllib
-from typing import Any
+from typing import Any, Callable, ParamSpec, TypeVar
 import urllib
-from itertools import islice
 
 from babel import negotiate_locale
 from flask import Flask, flash, redirect as flask_redirect, render_template, request, make_response, url_for
@@ -40,8 +38,6 @@ from ..utils import (
     save_data_path,
     vc_commit_id,
 )
-
-from datetime import datetime
 
 import platformdirs
 
@@ -200,7 +196,7 @@ def create_app(config: dict[str, Any]={}) -> Flask:
         if conf := app.config.get('SIMPLE_AUTH'):
             auth = request.authorization
             if not auth or not (auth.username == str(conf['username']) and auth.password == str(conf['password'])):
-                return werkzeug.wrappers.Response('login required', 401, {"WWW-Authenticate": f'Basic realm="Learn2RAG"'})
+                return werkzeug.wrappers.Response('login required', 401, {"WWW-Authenticate": 'Basic realm="Learn2RAG"'})
         return None
 
     @app.context_processor
@@ -233,9 +229,8 @@ def create_app(config: dict[str, Any]={}) -> Flask:
     try:
         project = start_project('ollama', components_template_path / 'ollama.yml', Path(app.instance_path) / 'ollama', app.config['OLLAMA'])
         setattr(app, 'ollama_client', ollama.Client(host='http://localhost:' + str(app.config['OLLAMA']['port'])))
-    except Exception as e:
-        app.logger.exception(e)
-        app.logger.warning('Ollama is already running or failed to start')
+    except Exception:
+        app.logger.exception('Ollama is already running or failed to start')
 
     @app.context_processor
     def inject_version() -> dict[str, str | None]:
@@ -252,7 +247,6 @@ def create_app(config: dict[str, Any]={}) -> Flask:
         except FileNotFoundError:
             # storage directory may be not created yet
             app.logger.info('Directory was not removed since it does not exist: %s', storage_path)
-            pass
         except Exception as e:
             app.logger.error('Failed to remove directory: %s, %s', storage_path, e)
             flash(pgettext('flash', 'Failed to remove directory: %(path)s: %(message)s', path=storage_path, message=e), 'error')
@@ -297,9 +291,6 @@ def create_app(config: dict[str, Any]={}) -> Flask:
         model = request.form['model']
         api = request.form['api']
 
-        has_ssl = bool(app.config.get('TLS'))
-        protocol = 'https' if has_ssl else 'http'
-
         if api == learn2rag.pipeline.llm.OllamaClient.ID:
             url = request.form.get('url') or 'http://127.0.0.1:' + str(app.config['OLLAMA']['port']) + '/'
             # TODO setup tokens for locally running ollama
@@ -335,7 +326,6 @@ def create_app(config: dict[str, Any]={}) -> Flask:
             ollama_downloader.remove()
             ollama_models = list_ollama_models()
             if any(ollama_model.model == model for ollama_model in ollama_models):
-                status = 'success'
                 learn2rag.data.create_entry(app.instance_path, 'models', {
                     'label': model,
                     'url': 'http://127.0.0.1:' + str(app.config['OLLAMA']['port']) + '/',
@@ -554,8 +544,7 @@ def create_app(config: dict[str, Any]={}) -> Flask:
             else:
                 flash(pgettext('flash', 'Failed to start the pipeline: %(label)s', label=pipeline['label']), 'error')
         except Exception as e:
-            app.logger.exception(e)
-            app.logger.error('Could not start the pipeline: %s (%s)', pipeline['label'], name)
+            app.logger.exception('Could not start the pipeline: %s (%s)', pipeline['label'], name)
             flash(pgettext('flash', 'Could not start the pipeline: %(message)s', message=e), 'error')
 
         # TODO "load" the corresponding Ollama model
@@ -604,8 +593,8 @@ def create_app(config: dict[str, Any]={}) -> Flask:
             training_file = request.files['trainingFile']
             training_file.save(storage_path / 'training.csv')
             flash(pgettext('flash', 'Training data file saved'))
-        except Exception as e:
-            app.logger.exception(e)
+        except Exception:
+            app.logger.exception('Could not save the training data file')
             flash(pgettext('flash', 'Could not save the training data file'), 'error')
         return redirect(url_for('pipeline_details', name=name))
 
@@ -629,8 +618,7 @@ def create_app(config: dict[str, Any]={}) -> Flask:
                 stop_project(name)
                 flash(pgettext('flash', 'Stopped the pipeline'))
             except Exception as e:
-                app.logger.exception(e)
-                app.logger.error('Could not stop the pipeline')
+                app.logger.exception('Could not stop the pipeline')
                 flash(pgettext('flash', 'Could not stop the pipeline: %(message)s', message=e), 'error')
         return redirect(url_for('pipeline_details', name=name))
 
