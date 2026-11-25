@@ -118,12 +118,39 @@ class TestSources:
         res = client.get('/sources')
         assert res.status_code == 200
 
+    def test_create_unsupported(self, app: Flask, client: FlaskClient) -> None:
+        with suppress(ValidationError):
+            client.post('/sources', data={
+                'label': 'Test label',
+                'failure_threshold': '5',
+                'type': 'unsupported',
+            })
+        files = list((Path(app.instance_path) / 'data' / 'sources').glob('*.yml'))
+        assert len(files) == 0
+
     def test_create_local(self, app: Flask, client: FlaskClient) -> None:
         client.post('/sources', data={
             'label': 'Test label',
             'failure_threshold': '5',
             'type': 'local',
             'path': app.instance_path,
+        })
+        files = list((Path(app.instance_path) / 'data' / 'sources').glob('*.yml'))
+        assert len(files) == 1
+        file = files[0]
+        TestCase().assertDictEqual(yaml.safe_load(file.open()), {
+            'label': 'Test label',
+            'failure_threshold': 5,
+            'type': 'local',
+            'path': app.instance_path,
+        })
+
+    def test_sanitize_local(self, app: Flask, client: FlaskClient) -> None:
+        client.post('/sources', data={
+            'label': ' Test label ',
+            'failure_threshold': ' 5 ',
+            'type': 'local',
+            'path': f' {app.instance_path} ',
         })
         files = list((Path(app.instance_path) / 'data' / 'sources').glob('*.yml'))
         assert len(files) == 1
@@ -150,7 +177,26 @@ class TestSources:
             'label': 'Test label',
             'failure_threshold': 5,
             'type': 'web',
-            'url': 'http://пример.испытание',
+            'url': 'http://xn--e1afmkfd.xn--80akhbyknj4f/',
+            'depth': -1,
+        })
+
+    def test_sanitize_web(self, app: Flask, client: FlaskClient) -> None:
+        client.post('/sources', data={
+            'label': ' Test label ',
+            'failure_threshold': ' 5 ',
+            'type': 'web',
+            'url': ' http://пример.испытание ',
+            'depth': ' -1 ',
+        })
+        files = list((Path(app.instance_path) / 'data' / 'sources').glob('*.yml'))
+        assert len(files) == 1
+        file = files[0]
+        TestCase().assertDictEqual(yaml.safe_load(file.open()), {
+            'label': 'Test label',
+            'failure_threshold': 5,
+            'type': 'web',
+            'url': 'http://xn--e1afmkfd.xn--80akhbyknj4f/',
             'depth': -1,
         })
 
@@ -175,14 +221,17 @@ class TestSources:
             'label': 'Test label',
             'failure_threshold': 5,
             'type': 'drupal',
-            'base_url': 'http://пример.испытание',
+            'base_url': 'http://xn--e1afmkfd.xn--80akhbyknj4f/',
             'content_types': ['one'],
             'auth_type': 'oauth',
+            'username': '',
+            'password': '',
+            'token': '',
             'oauth_import_scope': '',
             'oauth_client_id': 'test_id',
             'oauth_client_secret': 'test_secret',
-            'oauth_authorize_url': 'http://пример.испытание/oauth/authorize',
-            'oauth_access_token_url': 'http://пример.испытание/oauth/token',
+            'oauth_authorize_url': 'http://xn--e1afmkfd.xn--80akhbyknj4f/oauth/authorize',
+            'oauth_access_token_url': 'http://xn--e1afmkfd.xn--80akhbyknj4f/oauth/token',
         }
 
     def test_create_drupal_multiple_contenttype(self, app: Flask, client: FlaskClient) -> None:
@@ -206,14 +255,54 @@ class TestSources:
             'label': 'Test label',
             'failure_threshold': 5,
             'type': 'drupal',
-            'base_url': 'http://пример.испытание',
+            'base_url': 'http://xn--e1afmkfd.xn--80akhbyknj4f/',
             'content_types': ['one', 'two', 'three'],
             'auth_type': 'none',
+            'username': '',
+            'password': '',
+            'token': '',
             'oauth_import_scope': '',
             'oauth_client_id': '',
             'oauth_client_secret': '',
             'oauth_authorize_url': '',
             'oauth_access_token_url': '',
+        }
+
+    def test_sanitize_drupal(self, app: Flask, client: FlaskClient) -> None:
+        client.post('/sources', data={
+            'label': ' Test label ',
+            'failure_threshold': ' 5 ',
+            'type': 'drupal',
+            'base_url': ' http://пример.испытание ',
+            'content_types': ' one ',
+            'auth_type': 'oauth',
+            'username': ' test_username ',
+            'password': ' test_password ',
+            'token': ' test_token ',
+            'oauth_import_scope': ' test_scope ',
+            'oauth_client_id': ' test_id ',
+            'oauth_client_secret': ' test_secret ',
+            'oauth_authorize_url': ' http://пример.испытание/oauth/authorize ',
+            'oauth_access_token_url': ' http://пример.испытание/oauth/token ',
+        })
+        files = list((Path(app.instance_path) / 'data' / 'sources').glob('*.yml'))
+        assert len(files) == 1
+        file = files[0]
+        assert yaml.safe_load(file.open()) == {
+            'label': 'Test label',
+            'failure_threshold': 5,
+            'type': 'drupal',
+            'base_url': 'http://xn--e1afmkfd.xn--80akhbyknj4f/',
+            'content_types': ['one'],
+            'auth_type': 'oauth',
+            'username': 'test_username',
+            'password': 'test_password',
+            'token': 'test_token',
+            'oauth_import_scope': 'test_scope',
+            'oauth_client_id': 'test_id',
+            'oauth_client_secret': 'test_secret',
+            'oauth_authorize_url': 'http://xn--e1afmkfd.xn--80akhbyknj4f/oauth/authorize',
+            'oauth_access_token_url': 'http://xn--e1afmkfd.xn--80akhbyknj4f/oauth/token',
         }
 
     def test_create_mediawiki(self, app: Flask, client: FlaskClient) -> None:
@@ -234,13 +323,38 @@ class TestSources:
             'label': 'Test label',
             'failure_threshold': 5,
             'type': 'mediawiki',
-            'base_url': 'http://пример.испытание',
+            'base_url': 'http://xn--e1afmkfd.xn--80akhbyknj4f/',
             'auth_type': 'basic',
             'username': 'test_username',
             'password': 'test_password',
             'token': 'test_token',
         }
 
+
+    def test_sanitize_mediawiki(self, app: Flask, client: FlaskClient) -> None:
+        client.post('/sources', data={
+            'label': ' Test label ',
+            'failure_threshold': ' 5 ',
+            'type': 'mediawiki',
+            'base_url': ' http://пример.испытание ',
+            'auth_type': 'basic',
+            'username': ' test_username ',
+            'password': ' test_password ',
+            'token': ' test_token ',
+        })
+        files = list((Path(app.instance_path) / 'data' / 'sources').glob('*.yml'))
+        assert len(files) == 1
+        file = files[0]
+        assert yaml.safe_load(file.open()) == {
+            'label': 'Test label',
+            'failure_threshold': 5,
+            'type': 'mediawiki',
+            'base_url': 'http://xn--e1afmkfd.xn--80akhbyknj4f/',
+            'auth_type': 'basic',
+            'username': 'test_username',
+            'password': 'test_password',
+            'token': 'test_token',
+        }
 
     def test_create_sharepoint(self, app: Flask, client: FlaskClient) -> None:
         data = MultiDict([
@@ -256,6 +370,71 @@ class TestSources:
             ('reset_token', 'True'),
             ('object_ids', 'object1'),
             ('object_ids', 'object2'),
+        ])
+        client.post('/sources', data=data)
+        files = list((Path(app.instance_path) / 'data' / 'sources').glob('*.yml'))
+        assert len(files) == 1
+        file = files[0]
+        assert yaml.safe_load(file.open()) == {
+            'label': 'Test label',
+            'failure_threshold': 5,
+            'type': 'sharepoint',
+            'client_id': 'test_id',
+            'client_secret': 'test_secret',
+            'tenant_id': 'test_tenant',
+            'document_library_id': 'test_library',
+            'recursive': True,
+            'auth_with_token': True,
+            'reset_token': True,
+            'object_ids': ['object1', 'object2'],
+        }
+
+
+    def test_create_minimal_sharepoint(self, app: Flask, client: FlaskClient) -> None:
+        data = MultiDict([
+            ('label', 'Test label'),
+            ('failure_threshold', '5'),
+            ('type', 'sharepoint'),
+            ('client_id', 'test_id'),
+            ('client_secret', 'test_secret'),
+            ('tenant_id', 'test_tenant'),
+            ('document_library_id', 'test_library'),
+            ('object_ids', ''),
+            ('object_ids', ''),
+        ])
+        client.post('/sources', data=data)
+        files = list((Path(app.instance_path) / 'data' / 'sources').glob('*.yml'))
+        assert len(files) == 1
+        file = files[0]
+        assert yaml.safe_load(file.open()) == {
+            'label': 'Test label',
+            'failure_threshold': 5,
+            'type': 'sharepoint',
+            'client_id': 'test_id',
+            'client_secret': 'test_secret',
+            'tenant_id': 'test_tenant',
+            'document_library_id': 'test_library',
+            'recursive': False,
+            'auth_with_token': False,
+            'reset_token': False,
+            'object_ids': [],
+        }
+
+
+    def test_sanitize_sharepoint(self, app: Flask, client: FlaskClient) -> None:
+        data = MultiDict([
+            ('label', ' Test label '),
+            ('failure_threshold', ' 5 '),
+            ('type', 'sharepoint'),
+            ('client_id', ' test_id '),
+            ('client_secret', ' test_secret '),
+            ('tenant_id', ' test_tenant '),
+            ('document_library_id', ' test_library '),
+            ('recursive', 'True'),
+            ('auth_with_token', 'True'),
+            ('reset_token', 'True'),
+            ('object_ids', ' object1 '),
+            ('object_ids', ' object2 '),
         ])
         client.post('/sources', data=data)
         files = list((Path(app.instance_path) / 'data' / 'sources').glob('*.yml'))
@@ -303,7 +482,7 @@ class TestSources:
             'username': 'test_username',
             'password': 'test_password',
             'token': 'test_token',
-            'base_url': 'http://пример.испытание',
+            'base_url': 'http://xn--e1afmkfd.xn--80akhbyknj4f/',
             'projects': ['one', 'two', 'three'],
             'issue_types': ['bug'],
             'include_comments': True,
@@ -312,7 +491,43 @@ class TestSources:
         }
 
 
-class TestPipelines:
+    def test_sanitize_jira(self, app: Flask, client: FlaskClient) -> None:
+        client.post('/sources', data={
+            'label': ' Test label ',
+            'failure_threshold': ' 5 ',
+            'type': 'jira',
+            'auth_type': 'basic',
+            'username': ' test_username ',
+            'password': ' test_password ',
+            'token': ' test_token ',
+            'base_url': ' http://пример.испытание ',
+            'projects': ' one , two,three ',
+            'issue_types': ' bug , feature ',
+            'include_comments': 'yes',
+            'page_size': ' 42 ',
+            'jql': '',
+        })
+        files = list((Path(app.instance_path) / 'data' / 'sources').glob('*.yml'))
+        assert len(files) == 1
+        file = files[0]
+        assert yaml.safe_load(file.open()) == {
+            'label': 'Test label',
+            'failure_threshold': 5,
+            'type': 'jira',
+            'auth_type': 'basic',
+            'username': 'test_username',
+            'password': 'test_password',
+            'token': 'test_token',
+            'base_url': 'http://xn--e1afmkfd.xn--80akhbyknj4f/',
+            'projects': ['one', 'two', 'three'],
+            'issue_types': ['bug', 'feature'],
+            'include_comments': True,
+            'page_size': 42,
+            'jql': '',
+        }
+
+
+class TestPipelines():
     def test_index(self, app: Flask, client: FlaskClient) -> None:
         res = client.get('/pipelines')
         assert res.status_code == 200
