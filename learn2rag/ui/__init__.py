@@ -389,10 +389,13 @@ def create_app(config: dict[str, Any]={}) -> Flask:
                 if len(data[field]) == 1 and len(data[field][0]) == 0:
                     data[field] = []
         for field in [
+                'auth_with_token',
                 'include_comments',
+                'recursive',
+                'reset_token',
         ]:
             if field in data:
-                data[field] = request.form.getlist(field)[-1] == 'yes'
+                data[field] = request.form.getlist(field)[-1] in ['yes', 'True']
         for field in [
                 'depth',
                 'failure_threshold',
