@@ -31,6 +31,7 @@ import learn2rag.data
 import learn2rag.pipeline.llm
 from ..bootstrap import setup_flask as learn2rag_bootstrap_setup
 from ..data.models import LanguageModelInput
+from ..data.sources import DataSourceInput, DataSourceInputAdapter
 from ..importer.utils.import_state import ImportState
 
 
@@ -368,45 +369,10 @@ def create_app(config: dict[str, Any]={}) -> Flask:
         )
 
     @app.post('/sources')
-    def source_create() -> 'str | werkzeug.wrappers.response.Response':
-        label = request.form['label']
-        data: dict[str, Any] = request.form.to_dict()
-        for field in [
-                'content_types',
-                'issue_types',
-                'projects',
-        ]:
-            if field in data:
-                data[field] = list(map(str.strip, data[field].split(',')))
-                if len(data[field]) == 1 and len(data[field][0]) == 0:
-                    data[field] = []
-        for field in [
-                'auth_with_token',
-                'include_comments',
-                'recursive',
-                'reset_token',
-        ]:
-            if field in data:
-                data[field] = request.form.getlist(field)[-1] in ['yes', 'True']
-        for field in [
-                'depth',
-                'failure_threshold',
-                'page_size',
-        ]:
-            if field in data:
-                if data[field] not in (None, ''):
-                    data[field] = int(data[field])
-                else:
-                    del data[field]
-        if data.get('type') == 'web':
-            data.setdefault('depth', -1)
-        for field in [
-                'object_ids',
-        ]:
-            if field in data:
-                data[field] = request.form.getlist(field)
-        learn2rag.data.create_entry(app.instance_path, 'sources', data)
-        flash(pgettext('flash', 'Added a new data source configuration: %(label)s', label=label))
+    @validate_input('form', DataSourceInputAdapter)
+    def source_create(*, data: DataSourceInput) -> 'str | werkzeug.wrappers.response.Response':
+        learn2rag.data.create_entry(app.instance_path, 'sources', data.model_dump())
+        flash(pgettext('flash', 'Added a new data source configuration: %(label)s', label=data.label))
         return redirect(url_for('sources_list'))
 
     @app.post('/sources/<name>')
