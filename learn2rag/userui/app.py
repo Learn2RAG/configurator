@@ -1,8 +1,9 @@
 from pathlib import Path
 import logging
 import os
+import secrets
 
-from fastapi import Depends, FastAPI, Request, status
+from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
@@ -15,8 +16,10 @@ from .constants import SESSION_USER_AUTHS
 from ..bootstrap import setup_fastapi as learn2rag_bootstrap_setup
 from ..pipeline import api
 from ..pipeline.config import importer_config
-from ..utils.fastapi import require_basic_auth
-from ..utils.starlette import PrefixRewriteMiddleware
+from ..utils.starlette import BasicAuthMiddleware, PrefixRewriteMiddleware
+
+# Answers without login, so the pipeline's healthcheck works when basic auth is on
+HEALTH_PATH = '/health'
 
 
 class TestResponse(BaseModel):
@@ -28,18 +31,12 @@ def build_app(
         basic_username: str = '',
         basic_password: str = '',
         brand_text: str | None = None,
+        session_secret: str | None = None,
 ) -> FastAPI:
-    dependencies = []
-    if basic_username != '' and basic_password != '':
-        dependencies += [
-            Depends(require_basic_auth(basic_username, basic_password)),
-        ]
-    app = FastAPI(
-        dependencies=dependencies,
-    )
+    app = FastAPI()
 
-    # required by oauth library
-    app.add_middleware(SessionMiddleware, secret_key="FIXME")
+    # required by oauth library; without a stored secret, sessions end when the process restarts
+    app.add_middleware(SessionMiddleware, secret_key=session_secret or secrets.token_urlsafe(32))
 
     auth_prefix = '/auth'
     # Always reassign the top-level key: Starlette only re-sends the session cookie
@@ -105,5 +102,19 @@ def build_app(
     @app.get("/test")
     async def test() -> TestResponse:
         return TestResponse(message="Hello World")
+
+    @app.get(HEALTH_PATH)
+    async def health() -> TestResponse:
+        return TestResponse(message="ok")
+
+    if basic_username != '' and basic_password != '':
+        # Added last, so it runs first: before routing, and before the /chat -> /api rewrite.
+        # Covers the mounted /api and /chat apps too, unlike FastAPI's app-level dependencies.
+        app.add_middleware(
+            BasicAuthMiddleware,
+            username=basic_username,
+            password=basic_password,
+            public_paths=frozenset({HEALTH_PATH}),
+        )
 
     return app
