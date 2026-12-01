@@ -230,12 +230,17 @@ def create_app(config: dict[str, Any]={}) -> Flask:
     atexit.register(atexit_handler)
 
     # TODO: let the user configure the directory for ollama data before starting it?
-    try:
-        project = start_project('ollama', components_template_path / 'ollama.yml', Path(app.instance_path) / 'ollama', app.config['OLLAMA'])
-        setattr(app, 'ollama_client', ollama.Client(host='http://localhost:' + str(app.config['OLLAMA']['port'])))
-    except Exception as e:
-        app.logger.exception(e)
-        app.logger.warning('Ollama is already running or failed to start')
+    ollama_binary = Path('.').absolute() / 'services' / 'ollama' / ('ollama.exe' if is_windows() else 'bin/ollama')
+    if not ollama_binary.is_file():
+        # Not an error: Ollama is optional when only external LLM APIs are used.
+        app.logger.info('Ollama is not installed (%s not found); local models are disabled', ollama_binary)
+    else:
+        try:
+            project = start_project('ollama', components_template_path / 'ollama.yml', Path(app.instance_path) / 'ollama', app.config['OLLAMA'])
+            setattr(app, 'ollama_client', ollama.Client(host='http://localhost:' + str(app.config['OLLAMA']['port'])))
+        except Exception as e:
+            app.logger.exception(e)
+            app.logger.warning('Ollama is already running or failed to start')
 
     @app.context_processor
     def inject_version() -> dict[str, str | None]:
