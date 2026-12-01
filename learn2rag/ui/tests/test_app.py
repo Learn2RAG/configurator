@@ -555,7 +555,7 @@ class TestPipelines():
             'language_model': 'model_1',
             'sources': ['source_1', 'source_2'],
             'import_schedule_interval_hours': 0.5,
-            'chat_proxy_url': 'http://пример.испытание',
+            'chat_proxy_url': 'http://xn--e1afmkfd.xn--80akhbyknj4f/',
             'ports': [1234, 1235],
         })
 
@@ -584,4 +584,31 @@ class TestPipelines():
             'import_schedule_interval_hours': 5.0,
             'chat_proxy_url': '',
             'ports': [],
+        })
+
+    def test_sanitize(self, app: Flask, client: FlaskClient) -> None:
+        storage_path = str(Path(app.instance_path) / 'storage')
+        data = MultiDict([
+            ('label', ' Test label '),
+            ('storage_path', f' {storage_path} '),
+            ('language_model', 'model_1'),
+            ('sources', 'source_1'),
+            ('sources', 'source_2'),
+            ('import_schedule_interval_hours', ' 0.5 '),
+            ('chat_proxy_url', ' http://пример.испытание '),
+            ('ports', ' 1234 '),
+            ('ports', ' 1235 '),
+        ])
+        client.post('/pipelines', data=data)
+        files = list((Path(app.instance_path) / 'data' / 'pipelines').glob('*.yml'))
+        assert len(files) == 1
+        file = files[0]
+        TestCase().assertDictEqual(yaml.safe_load(file.open()), {
+            'label': 'Test label',
+            'storage_path': storage_path,
+            'language_model': 'model_1',
+            'sources': ['source_1', 'source_2'],
+            'import_schedule_interval_hours': 0.5,
+            'chat_proxy_url': 'http://xn--e1afmkfd.xn--80akhbyknj4f/',
+            'ports': [1234, 1235],
         })

@@ -31,6 +31,7 @@ import learn2rag.data
 import learn2rag.pipeline.llm
 from ..bootstrap import setup_flask as learn2rag_bootstrap_setup
 from ..data.models import LanguageModelInput
+from ..data.pipelines import PipelineInput
 from ..data.sources import DataSourceInput, DataSourceInputAdapter
 from ..importer.utils.import_state import ImportState
 
@@ -402,15 +403,10 @@ def create_app(config: dict[str, Any]={}) -> Flask:
         return render_template(template, **context)
 
     @app.post('/pipelines')
-    def pipeline_create() -> 'str | werkzeug.wrappers.response.Response':
-        label = request.form['label']
-        data: dict[str, Any] = request.form.to_dict()
-        data.pop('now', None)
-        data['ports'] = [int(port) for port in request.form.getlist("ports") if port]
-        data['sources'] = request.form.getlist('sources')
-        data['import_schedule_interval_hours'] = float(data['import_schedule_interval_hours'])
-        name = learn2rag.data.create_entry(app.instance_path, 'pipelines', data)
-        flash(pgettext('flash', 'Added a new pipeline configuration: %(label)s', label=label))
+    @validate_input('form', TypeAdapter(PipelineInput))
+    def pipeline_create(*, data: PipelineInput) -> 'str | werkzeug.wrappers.response.Response':
+        name = learn2rag.data.create_entry(app.instance_path, 'pipelines', data.model_dump())
+        flash(pgettext('flash', 'Added a new pipeline configuration: %(label)s', label=data.label))
         if request.form.get('now'):
             pipeline = learn2rag.data.get_entry(app.instance_path, 'pipelines', name)
             assert pipeline is not None
