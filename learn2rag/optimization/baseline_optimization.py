@@ -340,16 +340,12 @@ def run(
         scenario=scenario,
         target_function=lambda config, seed=0: objective(
             config, questions, state, answers_dir,prompt_map, user),
-        initial_design = initial_design
+        initial_design = initial_design, logging_level=False
     )
-    status_file = (
-        pathlib.Path(os.environ["PIPELINE_OPT_CONFIG"]).parent / "logs" / "status.log"
-        if os.environ.get("PIPELINE_OPT_CONFIG")
-        else out / "status.log"
-    )
+    status_logger = logging.getLogger("status")
     progress = OptimizationProgress(
         total_trials=n_trials,
-        status_file= status_file, 
+        logger=status_logger,
     )
     state["progress"] = progress
     progress.start()

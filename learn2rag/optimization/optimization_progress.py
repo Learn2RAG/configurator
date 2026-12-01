@@ -1,6 +1,5 @@
 import time
-from datetime import datetime
-from pathlib import Path
+import logging
 from dataclasses import dataclass, field
 
 
@@ -14,15 +13,14 @@ def _format_duration(seconds: float) -> str:
 @dataclass
 class OptimizationProgress:
     total_trials: int
-    status_file: Path
+    logger: logging.Logger
     started_at: float = field(default_factory=time.perf_counter)
 
     def elapsed_seconds(self) -> float:
         return time.perf_counter() - self.started_at
 
     def emit(self, message: str) -> None:
-        with self.status_file.open("a", encoding="utf-8") as f:
-            f.write(f"{message} {datetime.now():%Y-%m-%d %H:%M}\n")
+        self.logger.info(message)
 
     def start(self) -> None:
         self.emit("Optimization started")
