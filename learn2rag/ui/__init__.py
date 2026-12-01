@@ -45,9 +45,6 @@ from datetime import datetime
 
 import platformdirs
 
-logging.getLogger().addHandler(flask.logging.default_handler)
-logging.getLogger().setLevel(logging.DEBUG)
-
 docs_dir = platformdirs.user_documents_dir()
 
 import werkzeug
@@ -158,6 +155,8 @@ def create_app(config: dict[str, Any]={}) -> Flask:
         __name__,
         instance_path=config.get('flask', {}).get('instance_path', default_instance_path),
     )
+    # Logging is configured by the launcher (logging.yml); Flask's own handler would print every record a second time
+    app.logger.removeHandler(flask.logging.default_handler)
     app.config.from_mapping(
         SECRET_KEY='dev',
         OLLAMA={'port': 11434},
