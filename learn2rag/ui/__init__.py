@@ -1,3 +1,4 @@
+from functools import wraps
 from pathlib import Path
 import atexit
 import importlib
@@ -16,6 +17,8 @@ import urllib
 from babel import negotiate_locale
 from flask import Flask, flash, redirect as flask_redirect, render_template, request, make_response, url_for
 from flask_babel import Babel, gettext, ngettext, pgettext  # type: ignore[import-untyped]
+from pydantic import ValidationError, TypeAdapter
+from werkzeug.wrappers import Response
 import flask.logging
 import ollama
 import uvicorn
@@ -252,6 +255,22 @@ def create_app(config: dict[str, Any]={}) -> Flask:
             flash(pgettext('flash', 'Failed to remove directory: %(path)s: %(message)s', path=storage_path, message=e), 'error')
             return False
         return True
+
+    P = ParamSpec("P")
+    R = TypeVar("R")
+    def validate_input(attr: str, adapter: TypeAdapter[Any], context: dict[str, Any] | None = None) -> Callable[[Callable[P, R]], Callable[P, R | Response]]:
+        def decorator(handler: Callable[P, R]) -> Callable[P, R | Response]:
+            @wraps(handler)
+            def wrapper(*args: P.args, **kwargs: P.kwargs) -> R | Response:
+                try:
+                    data = adapter.validate_python(getattr(request, attr), context=context)
+                except ValidationError as e:
+                    app.logger.exception('Input validation failed')
+                    flash(pgettext('flash', 'Problem with your input: %(message)s', message='; '.join(f'{ed['loc']}: {ed['msg']}' for ed in e.errors())))
+                    return redirect(request.url)
+                return handler(*args, data=data, **kwargs)
+            return wrapper
+        return decorator
 
     @app.get('/')
     def start() -> 'str | werkzeug.wrappers.response.Response':
