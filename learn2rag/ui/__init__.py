@@ -43,10 +43,9 @@ from ..utils import (
 
 from datetime import datetime
 
+import platformdirs
 
-logging.getLogger().addHandler(flask.logging.default_handler)
-logging.getLogger().setLevel(logging.DEBUG)
-
+docs_dir = platformdirs.user_documents_dir()
 
 import werkzeug
 def redirect(url: str) -> 'werkzeug.wrappers.response.Response':
@@ -156,6 +155,8 @@ def create_app(config: dict[str, Any]={}) -> Flask:
         __name__,
         instance_path=config.get('flask', {}).get('instance_path', default_instance_path),
     )
+    # Logging is configured by the launcher (logging.yml); Flask's own handler would print every record a second time
+    app.logger.removeHandler(flask.logging.default_handler)
     app.config.from_mapping(
         SECRET_KEY='dev',
         OLLAMA={'port': 11434},
@@ -211,6 +212,7 @@ def create_app(config: dict[str, Any]={}) -> Flask:
             'debug_logging': config.get('logging', {}).get('debug', False),
             'current_timestamp': math.floor(time.time()),
             'llm': learn2rag.pipeline.llm,
+            'docs_dir': docs_dir,
         }
 
     @app.context_processor
@@ -218,7 +220,7 @@ def create_app(config: dict[str, Any]={}) -> Flask:
         suggested_models = app.config.get('SUGGESTED_MODELS', {})
         return {
             'suggested_models': suggested_models,
-            'firststeps_model': suggested_models.get('gemma4_26b'),
+            'firststeps_model': suggested_models.get('gemma4_31b'),
             'models': learn2rag.data.get_all(app.instance_path, 'models'),
             'sources': learn2rag.data.get_all(app.instance_path, 'sources'),
             'pipelines': learn2rag.data.get_all(app.instance_path, 'pipelines'),
@@ -227,12 +229,17 @@ def create_app(config: dict[str, Any]={}) -> Flask:
     atexit.register(atexit_handler)
 
     # TODO: let the user configure the directory for ollama data before starting it?
-    try:
-        project = start_project('ollama', components_template_path / 'ollama.yml', Path(app.instance_path) / 'ollama', app.config['OLLAMA'])
-        setattr(app, 'ollama_client', ollama.Client(host='http://localhost:' + str(app.config['OLLAMA']['port'])))
-    except Exception as e:
-        app.logger.exception(e)
-        app.logger.warning('Ollama is already running or failed to start')
+    ollama_binary = Path('.').absolute() / 'services' / 'ollama' / ('ollama.exe' if is_windows() else 'bin/ollama')
+    if not ollama_binary.is_file():
+        # Not an error: Ollama is optional when only external LLM APIs are used.
+        app.logger.info('Ollama is not installed (%s not found); local models are disabled', ollama_binary)
+    else:
+        try:
+            project = start_project('ollama', components_template_path / 'ollama.yml', Path(app.instance_path) / 'ollama', app.config['OLLAMA'])
+            setattr(app, 'ollama_client', ollama.Client(host='http://localhost:' + str(app.config['OLLAMA']['port'])))
+        except Exception as e:
+            app.logger.exception(e)
+            app.logger.warning('Ollama is already running or failed to start')
 
     @app.context_processor
     def inject_version() -> dict[str, str | None]:
@@ -382,14 +389,37 @@ def create_app(config: dict[str, Any]={}) -> Flask:
     def source_create() -> 'str | werkzeug.wrappers.response.Response':
         label = request.form['label']
         data: dict[str, Any] = request.form.to_dict()
-        if 'content_types' in data:
-            data['content_types'] = list(map(str.strip, data['content_types'].split(',')))
-        if 'depth' in data:
-            data['depth'] = int(data['depth'])
-        if 'failure_threshold' in data and data['failure_threshold'] not in (None, ''):
-            data['failure_threshold'] = int(data['failure_threshold'])
-        if 'object_ids' in data:
-            data['object_ids'] = request.form.getlist('object_ids')
+        for field in [
+                'content_types',
+                'issue_types',
+                'projects',
+        ]:
+            if field in data:
+                data[field] = list(map(str.strip, data[field].split(',')))
+                if len(data[field]) == 1 and len(data[field][0]) == 0:
+                    data[field] = []
+        for field in [
+                'include_comments',
+        ]:
+            if field in data:
+                data[field] = request.form.getlist(field)[-1] == 'yes'
+        for field in [
+                'depth',
+                'failure_threshold',
+                'page_size',
+        ]:
+            if field in data:
+                if data[field] not in (None, ''):
+                    data[field] = int(data[field])
+                else:
+                    del data[field]
+        if data.get('type') == 'web':
+            data.setdefault('depth', -1)
+        for field in [
+                'object_ids',
+        ]:
+            if field in data:
+                data[field] = request.form.getlist(field)
         learn2rag.data.create_entry(app.instance_path, 'sources', data)
         flash(pgettext('flash', 'Added a new data source configuration: %(label)s', label=label))
         return redirect(url_for('sources_list'))
@@ -456,6 +486,15 @@ def create_app(config: dict[str, Any]={}) -> Flask:
             language_model['url'] = language_model['url'].replace('http://', 'https://', 1)
             app.logger.info(f"SSL detected. Altered LLM API URL to: {language_model['url']}")
 
+        # Per-model defaults (reasoning, num_ctx) from SUGGESTED_MODELS, matched by model name
+        for suggested in app.config.get('SUGGESTED_MODELS', {}).values():
+            suggested_config = suggested.get('config', {})
+            if suggested_config.get('model') == language_model.get('model'):
+                for key in ('reasoning', 'num_ctx'):
+                    if key in suggested_config:
+                        language_model.setdefault(key, suggested_config[key])
+                break
+
         # Format the import config
         import_config = {
             'loaders': [{
@@ -473,7 +512,7 @@ def create_app(config: dict[str, Any]={}) -> Flask:
                     'local'  # FIXME: remove this later and throw Exception
                 )),
                 'recursive': 'True',  # DirectoryLoader; FIXME: add this in the interface
-                **{key: value for key, value in source.items() if key not in ['label', 'type']},
+                **{key: value for key, value in source.items() if key not in ['type']},
             } for name, source in sources.items()],
         }
 
@@ -543,7 +582,10 @@ def create_app(config: dict[str, Any]={}) -> Flask:
             return redirect(url_for('pipelines_list'))
         pipeline['status_message'] = pipeline_status_message(pipeline)
         storage_path = Path(pipeline['storage_path'])
+        projects = Project.get_all()  # FIXME: only get one
         import_state = ImportState(str(storage_path / 'import_state.json'))
+        import_succeeded_once = any(import_state.get_last_import_time(source) for source in pipeline['sources'])
+        allow_open_chat = name in projects and projects[name].health and import_succeeded_once
         try:
             training_dataset = read_dataset_qa(storage_path / 'training.csv', 'train')
             training_examples = training_dataset.select(range(min(3, len(training_dataset))))
@@ -556,9 +598,11 @@ def create_app(config: dict[str, Any]={}) -> Flask:
             name=name,
             pipeline=pipeline,
             import_state=import_state,
+            allow_start_chat=import_succeeded_once,
+            allow_open_chat=allow_open_chat,
             training_examples=training_examples,
             training_total=training_total,
-            projects=Project.get_all(),
+            projects=projects,
         )
 
     @app.post('/pipelines/<name>/training')

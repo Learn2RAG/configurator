@@ -7,7 +7,6 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"PO-Revision-Date: 2026-09-14 10:19+0200\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: de\n"
 "Language-Team: de <LL@li.org>\n"
@@ -52,6 +51,10 @@ msgstr "Ein individueller Anzeigename für dieses Sprachmodell"
 msgctxt "tooltip"
 msgid "A custom display name for this pipeline"
 msgstr "Ein individueller Anzeigename für diese Pipeline"
+
+msgctxt "firststep"
+msgid "A pipeline would use one of your models and all the sources you have configured."
+msgstr "Eine Pipeline würde eines Ihrer Sprachmodelle und alle konfigurierten Datenquellen verwenden."
 
 msgctxt "column_heading"
 msgid "API URL"
@@ -115,40 +118,32 @@ msgstr "Neue Pipeline-Konfiguration hinzugefügt: %(label)s"
 msgid "Advanced configuration"
 msgstr "Erweiterte Optionen"
 
+msgctxt "firststep"
+msgid "All the files in this directory would be imported. That can take some time."
+msgstr "Alle Dateien in diesem Verzeichnis würden importiert werden. Das kann einige Zeit in Anspruch nehmen."
+
 msgid "Another model"
 msgstr "Ein weiteres Sprachmodell"
 
 msgctxt "header"
 msgid "Answer"
-msgstr ""
+msgstr "Antwort"
 
 #, python-format
-msgid ""
-"Are you sure you want to remove all data stored for this pipeline: "
-"%(label)s?"
-msgstr ""
-"Sind Sie sicher, dass Sie alle gespeicherten Daten für die folgende Pipeline entfernen möchten: "
-"%(label)s?"
+msgid "Are you sure you want to remove all data stored for this pipeline: %(label)s?"
+msgstr "Sind Sie sicher, dass Sie alle gespeicherten Daten für die folgende Pipeline entfernen möchten: %(label)s?"
 
 #, python-format
 msgid "Are you sure you want to remove this data source configuration: %(label)s?"
 msgstr "Sind Sie sicher, dass Sie diese Konfiguration entfernen möchten: %(label)s?"
 
 #, python-format
-msgid ""
-"Are you sure you want to remove this language model configuration: "
-"%(label)s?"
-msgstr ""
-"Sind Sie sicher, dass Sie diese Sprachmodellkonfiguration entfernen "
-"möchten: %(label)s?"
+msgid "Are you sure you want to remove this language model configuration: %(label)s?"
+msgstr "Sind Sie sicher, dass Sie diese Sprachmodellkonfiguration entfernen möchten: %(label)s?"
 
 #, python-format
-msgid ""
-"Are you sure you want to remove this pipeline configuration and all its "
-"stored data: %(label)s?"
-msgstr ""
-"Sind Sie sicher, dass Sie diese Konfiguration und alle gespeicherten "
-"Daten entfernen möchten: %(label)s?"
+msgid "Are you sure you want to remove this pipeline configuration and all its stored data: %(label)s?"
+msgstr "Sind Sie sicher, dass Sie diese Konfiguration und alle gespeicherten Daten entfernen möchten: %(label)s?"
 
 msgctxt "form_label"
 msgid "Authentication"
@@ -174,6 +169,10 @@ msgctxt "label"
 msgid "Choose a new training data file:"
 msgstr "Wählen Sie eine neue Trainingsdatei aus"
 
+msgctxt "tooltip"
+msgid "Configure a pipeline yourself"
+msgstr "Eine Pipeline selbst konfigurieren"
+
 msgctxt "heading"
 msgid "Connect an external language model"
 msgstr "Ein externes Sprachmodell anbinden"
@@ -182,20 +181,16 @@ msgctxt "column_heading"
 msgid "Consecutive failures"
 msgstr "Aufeinanderfolgende Fehler"
 
-msgid ""
-"Consult the administrator or documentation of the corresponding system to"
-" find the required configuration values."
-msgstr ""
-"Wenden Sie sich an den Administrator oder studieren Sie die Dokumentation"
-" des jeweiligen Systems, um die erforderlichen Konfigurationswerte zu finden."
+msgid "Consult the administrator or documentation of the corresponding system to find the required configuration values."
+msgstr "Wenden Sie sich an den Administrator oder studieren Sie die Dokumentation des jeweiligen Systems, um die erforderlichen Konfigurationswerte zu finden."
 
 msgctxt "form_label"
 msgid "Content types"
-msgstr ""
+msgstr "Inhaltstypen"
 
 msgctxt "flash"
 msgid "Could not save the training data file"
-msgstr ""
+msgstr "Die Trainingsdatei konnte nicht gespeichert werden"
 
 #, python-format
 msgctxt "flash"
@@ -207,10 +202,13 @@ msgctxt "flash"
 msgid "Could not stop the pipeline: %(message)s"
 msgstr "Pipeline konnte nicht gestoppt werden: %(message)s"
 
-#, python-format
-msgctxt "status"
-msgid "Currently running: %(pipeline)s"
-msgstr "Derzeit läuft: %(pipeline)s"
+msgctxt "form_label"
+msgid "Crawl depth"
+msgstr "Crawl-Tiefe"
+
+msgctxt "tooltip"
+msgid "Create and start a pipeline with your first language model and all data sources"
+msgstr "Eine Pipeline mit Ihrem ersten Sprachmodell und allen Datenquellen erstellen und starten"
 
 msgctxt "column_heading"
 msgid "Data source type"
@@ -233,13 +231,16 @@ msgid "Data sources"
 msgstr "Datenquellen"
 
 #, python-format
-msgid ""
-"Debug logging is enabled in config file <code>%(file)s</code>. It might "
-"capture sensitive information."
-msgstr ""
-"Debug-Protokollierung ist in der Konfigurationsdatei "
-"<code>%(file)s</code> aktiviert. Es könnten sensible Informationen "
-"erfasst werden."
+msgid "Debug logging is enabled in config file <code>%(file)s</code>. It might capture sensitive information."
+msgstr "Debug-Protokollierung ist in der Konfigurationsdatei <code>%(file)s</code> aktiviert. Es könnten sensible Informationen erfasst werden."
+
+msgctxt "tooltip"
+msgid "Delete the imported data and the pipeline configuration"
+msgstr "Die importierten Daten und die Pipeline-Konfiguration löschen"
+
+msgctxt "tooltip"
+msgid "Delete the imported data of this pipeline but keep its configuration"
+msgstr "Die importierten Daten dieser Pipeline löschen, die Konfiguration aber behalten"
 
 msgctxt "column_heading"
 msgid "Details"
@@ -253,6 +254,14 @@ msgstr "Weitere"
 msgctxt "flash"
 msgid "Directory removed: %(path)s"
 msgstr "Verzeichnis entfernt: %(path)s"
+
+msgctxt "firststep"
+msgid "Do you want to add a folder now?"
+msgstr "Möchten Sie jetzt einen Ordner hinzufügen?"
+
+msgctxt "firststep"
+msgid "Do you want to automatically configure a pipeline?"
+msgstr "Möchten Sie automatisch eine Pipeline konfigurieren?"
 
 msgctxt "heading"
 msgid "Download a language model"
@@ -272,10 +281,86 @@ msgstr "Das Herunterladen gelang nicht"
 msgid "Download is done"
 msgstr "Das Herunterladen ist fertig"
 
+msgctxt "tooltip"
+msgid "Download this model from the Ollama library"
+msgstr "Dieses Modell aus der Ollama-Bibliothek herunterladen"
+
 #, python-format
 msgctxt "flash"
 msgid "Downloaded a language model: %(model)s"
 msgstr "Sprachmodell %(model)s heruntergeladen"
+
+msgctxt "tooltip"
+msgid "Enter the access token for the API, if required"
+msgstr "Zugriffstoken für die API eingeben, falls erforderlich"
+
+msgctxt "tooltip"
+msgid "Enter the directory path for data storage"
+msgstr "Verzeichnispfad für die Datenspeicherung eingeben"
+
+msgctxt "tooltip"
+msgid "Enter the network port for the internal vector store"
+msgstr "Netzwerkport für den internen Vektorspeicher eingeben"
+
+msgctxt "tooltip"
+msgid "Enter the network port for the user interface and the RAG service"
+msgstr "Netzwerkport für die Benutzeroberfläche und den RAG-Dienst eingeben"
+
+msgctxt "tooltip"
+msgid "Enter the public URL of the chat if it is served through a proxy"
+msgstr "Öffentliche URL des Chats eingeben, falls er über einen Proxy bereitgestellt wird"
+
+msgctxt "tooltip"
+msgid "Expand to add Jira projects"
+msgstr "Aufklappen, um Jira-Projekte hinzuzufügen"
+
+msgctxt "tooltip"
+msgid "Expand to add a Drupal site"
+msgstr "Aufklappen, um eine Drupal-Website hinzuzufügen"
+
+msgctxt "tooltip"
+msgid "Expand to add a MediaWiki site"
+msgstr "Aufklappen, um eine MediaWiki-Website hinzuzufügen"
+
+msgctxt "tooltip"
+msgid "Expand to add a SharePoint document library"
+msgstr "Aufklappen, um eine SharePoint-Dokumentbibliothek hinzuzufügen"
+
+msgctxt "tooltip"
+msgid "Expand to add a local file or directory"
+msgstr "Aufklappen, um eine lokale Datei oder ein Verzeichnis hinzuzufügen"
+
+msgctxt "tooltip"
+msgid "Expand to add a web page"
+msgstr "Aufklappen, um eine Webseite hinzuzufügen"
+
+msgctxt "tooltip"
+msgid "Expand to add and configure a new data source"
+msgstr "Aufklappen, um eine neue Datenquelle hinzuzufügen und zu konfigurieren"
+
+msgctxt "tooltip"
+msgid "Expand to add and configure a new language model"
+msgstr "Aufklappen, um ein neues Sprachmodell hinzuzufügen und zu konfigurieren"
+
+msgctxt "tooltip"
+msgid "Expand to add and configure a new pipeline"
+msgstr "Aufklappen, um eine neue Pipeline hinzuzufügen und zu konfigurieren"
+
+msgctxt "tooltip"
+msgid "Expand to browse and download a local language model"
+msgstr "Aufklappen, um ein lokales Sprachmodell auszuwählen und herunterzuladen"
+
+msgctxt "tooltip"
+msgid "Expand to connect an external language model via API"
+msgstr "Aufklappen, um ein externes Sprachmodell über eine API anzubinden"
+
+msgctxt "tooltip"
+msgid "Expand to select a previously downloaded model"
+msgstr "Aufklappen, um ein bereits heruntergeladenes Modell auszuwählen"
+
+msgctxt "tooltip"
+msgid "Expand to view advanced configuration options"
+msgstr "Aufklappen, um erweiterte Optionen anzuzeigen"
 
 msgid "Failed to connect to your Learn2RAG server"
 msgstr "Die Verbindung zu Ihrem Learn2RAG-Server ist nicht möglich"
@@ -297,7 +382,7 @@ msgstr "Pipeline konnte nicht gestartet werden: %(label)s"
 
 msgctxt "form_label"
 msgid "Failure threshold"
-msgstr ""
+msgstr "Fehlerschwelle"
 
 #, python-format
 msgctxt "tooltip"
@@ -326,14 +411,21 @@ msgctxt "tooltip"
 msgid "For example: https://learn2rag.de/"
 msgstr "Zum Beispiel: https://learn2rag.de/"
 
+msgctxt "tooltip"
+msgid "How many levels of links to follow from the URL: 0 loads only this page, -1 crawls the whole site under this URL"
+msgstr "Anzahl der Link-Ebenen, denen ab der URL gefolgt werden soll: 0 lädt nur diese Seite, -1 crawlt die gesamte Website unter dieser URL."
+
 msgid "If you use a model from an external provider, they will see your data."
-msgstr ""
-"Wenn Sie ein Modell eines externen Anbieters verwenden, hat dieser "
-"Zugriff auf Ihre Daten."
+msgstr "Wenn Sie ein Modell eines externen Anbieters verwenden, hat dieser Zugriff auf Ihre Daten."
 
 msgctxt "form_label"
 msgid "Immediately start the data import and the chat interface"
 msgstr "Den Datenimport und Chat direkt starten"
+
+#, python-format
+msgctxt "tooltip"
+msgid "Import all documents from the %(docs_dir)s folder"
+msgstr "Alle Dokumente aus dem Ordner %(docs_dir)s importieren"
 
 msgctxt "button"
 msgid "Import and start chat"
@@ -347,9 +439,25 @@ msgctxt "tooltip"
 msgid "Import only once."
 msgstr "Nur einmal importieren"
 
+msgctxt "status"
+msgid "Importing"
+msgstr "Import läuft"
+
+msgctxt "status"
+msgid "Importing and running AI chat"
+msgstr "Import und KI-Chat laufen"
+
+msgctxt "form_label:jira"
+msgid "Include comments"
+msgstr "Kommentare einbeziehen"
+
 msgctxt "form_label"
 msgid "Internal vector store"
 msgstr "Interner Vektorspeicher"
+
+msgctxt "form_label:jira"
+msgid "Issue types"
+msgstr "Vorgangstypen"
 
 msgctxt "column_heading"
 msgid "Label"
@@ -419,6 +527,10 @@ msgctxt "button"
 msgid "More options"
 msgstr "Weitere Optionen"
 
+msgctxt "firststep"
+msgid "More options"
+msgstr "Weitere Optionen"
+
 msgctxt "form_auth_option"
 msgid "None"
 msgstr "keine"
@@ -429,7 +541,15 @@ msgstr "keine (alle Benutzer erhalten Zugriff auf alle Daten)"
 
 msgctxt "form_auth_option"
 msgid "OAuth"
-msgstr ""
+msgstr "OAuth"
+
+msgctxt "form_auth_option"
+msgid "OAuth client credentials"
+msgstr "OAuth-Client-Zugangsdaten"
+
+msgctxt "form_label"
+msgid "OAuth import scope"
+msgstr "OAuth-Scope für den Import"
 
 msgid "Ollama is not running. Please restart the Learn2RAG configurator."
 msgstr "Ollama ist nicht verfügbar. Es wird empfohlen Learn2RAG neuzustarten."
@@ -456,6 +576,10 @@ msgstr "Optimierung"
 
 msgid "Optional"
 msgstr "Optional"
+
+msgctxt "form_label:jira"
+msgid "Page size"
+msgstr "Seitengröße"
 
 msgctxt "form_label"
 msgid "Password"
@@ -490,13 +614,15 @@ msgid "Ports"
 msgstr "Ports"
 
 msgid "Ports are not configured and would be chosen automatically."
-msgstr ""
-"Die Ports sind nicht konfiguriert und würden automatisch ausgewählt "
-"werden."
+msgstr "Die Ports sind nicht konfiguriert und würden automatisch ausgewählt werden."
+
+msgctxt "form_label:jira"
+msgid "Projects"
+msgstr "Projekte"
 
 msgctxt "header"
 msgid "Question"
-msgstr ""
+msgstr "Frage"
 
 msgctxt "button"
 msgid "Remove"
@@ -529,6 +655,14 @@ msgctxt "flash"
 msgid "Removed pipeline: %(label)s"
 msgstr "Entfernte Pipeline: %(label)s"
 
+msgctxt "status"
+msgid "Running"
+msgstr "Laufen"
+
+msgctxt "status"
+msgid "Running AI chat"
+msgstr "Laufen eines KI-Chats"
+
 msgctxt "button"
 msgid "Save"
 msgstr "Speichern"
@@ -537,9 +671,41 @@ msgctxt "label"
 msgid "Save"
 msgstr "Speichern"
 
+msgctxt "tooltip"
+msgid "Save this language model"
+msgstr "Dieses Sprachmodell speichern"
+
+msgctxt "tooltip"
+msgid "Save this pipeline"
+msgstr "Diese Pipeline speichern"
+
 msgctxt "button"
 msgid "Select all"
 msgstr "Alles auswählen"
+
+msgctxt "tooltip"
+msgid "Select all data sources"
+msgstr "Alle Datenquellen auswählen"
+
+msgctxt "tooltip"
+msgid "Select one of the downloaded Ollama language models"
+msgstr "Eines der heruntergeladenen Ollama-Sprachmodelle auswählen"
+
+msgctxt "tooltip"
+msgid "Select the API type of the language model provider"
+msgstr "API-Typ des Sprachmodell-Anbieters auswählen"
+
+msgctxt "tooltip"
+msgid "Select the language model to use for this pipeline"
+msgstr "Sprachmodell für diese Pipeline auswählen"
+
+msgctxt "tooltip"
+msgid "Set the interval in hours between scheduled data imports, 0 disables it"
+msgstr "Intervall in Stunden zwischen geplanten Datenimporten festlegen, 0 deaktiviert den automatischen Import"
+
+msgctxt "tooltip"
+msgid "Show all types of data sources you can add"
+msgstr "Alle Arten von Datenquellen anzeigen, die Sie hinzufügen können"
 
 msgctxt "button"
 msgid "Show debug log"
@@ -554,20 +720,12 @@ msgid "Shutdown Learn2RAG"
 msgstr "Learn2RAG ausschalten"
 
 msgctxt "flash"
-msgid ""
-"Some configured pipelines use this data source configuration, remove them"
-" first"
-msgstr ""
-"Einige konfigurierte Pipelines nutzen diese Datenquellenkonfiguration. "
-"Entfernen sie diese zuerst."
+msgid "Some configured pipelines use this data source configuration, remove them first"
+msgstr "Einige konfigurierte Pipelines nutzen diese Datenquellenkonfiguration. Entfernen sie diese zuerst."
 
 msgctxt "flash"
-msgid ""
-"Some configured pipelines use this language model configuration, remove "
-"them first"
-msgstr ""
-"Einige konfigurierte Pipelines verwenden diese Sprachmodellkonfiguration."
-" Entfernen sie diese zuerst."
+msgid "Some configured pipelines use this language model configuration, remove them first"
+msgstr "Einige konfigurierte Pipelines verwenden diese Sprachmodellkonfiguration. Entfernen sie diese zuerst."
 
 msgctxt "header"
 msgid "Sources"
@@ -617,12 +775,8 @@ msgctxt "flash"
 msgid "The requested pipeline is not found"
 msgstr "Die gewünschte Pipeline konnte nicht gefunden werden"
 
-msgid ""
-"This data source type does not support access control. All users will be "
-"provided access to all data."
-msgstr ""
-"Dieser Datenquellentyp unterstützt keine Zugriffskontrolle. Alle Benutzer"
-" erhalten Zugriff auf alle Daten."
+msgid "This data source type does not support access control. All users will be provided access to all data."
+msgstr "Dieser Datenquellentyp unterstützt keine Zugriffskontrolle. Alle Benutzer erhalten Zugriff auf alle Daten."
 
 msgid "This password would be saved in plain text in the configuration."
 msgstr "Dieses Passwort würde in der Konfiguration im Klartext gespeichert werden."
@@ -630,7 +784,7 @@ msgstr "Dieses Passwort würde in der Konfiguration im Klartext gespeichert werd
 #. training data preview
 #, python-format
 msgid "Total rows: %(amount)s"
-msgstr ""
+msgstr "Zeilen insgesamt: %(amount)s"
 
 msgctxt "header"
 msgid "Training data"
@@ -638,7 +792,7 @@ msgstr "Trainingsdaten"
 
 msgctxt "flash"
 msgid "Training data file saved"
-msgstr "Trainingsdaten gespeichert"
+msgstr "Trainingsdatei gespeichert"
 
 msgctxt "tooltip"
 msgid "Unknown value"
@@ -648,6 +802,10 @@ msgctxt "button"
 msgid "Unselect all"
 msgstr "Alle Abwahl"
 
+msgctxt "tooltip"
+msgid "Unselect all data sources"
+msgstr "Auswahl aller Datenquellen aufheben"
+
 msgctxt "heading"
 msgid "Use previously downloaded model"
 msgstr "Heruntergeladenes Modell verwenden"
@@ -656,13 +814,16 @@ msgctxt "button"
 msgid "Use this suggested language model"
 msgstr "Empfohlenes Sprachmodell verwenden"
 
+msgid "Used with \"OAuth client credentials\": the importer requests a token with the OAuth client ID and secret below. The scope decides which documents are imported."
+msgstr "Wird mit „OAuth-Client-Zugangsdaten“ verwendet: Der Importer fordert mit der unten angegebenen OAuth-Client-ID und dem Client-Secret ein Token an. Der Scope bestimmt, welche Dokumente importiert werden."
+
 msgctxt "form_label"
 msgid "User authentication"
 msgstr "Benutzerauthentifizierung"
 
 msgctxt "form_label"
 msgid "User interface and RAG service"
-msgstr ""
+msgstr "Benutzeroberfläche und RAG-Dienst"
 
 msgctxt "form_label"
 msgid "Username"
@@ -688,92 +849,106 @@ msgctxt "title"
 msgid "Welcome"
 msgstr "Wilkommen"
 
-msgid "running"
-msgstr "läuft"
+#, python-format
+msgctxt "firststep"
+msgid "Yes, add my <code>%(docs_dir)s</code> folder"
+msgstr "Ja, meinen Ordner <code>%(docs_dir)s</code> hinzufügen"
 
-#~ msgid "Download failed"
+msgctxt "firststep"
+msgid "Yes, automatically configure a pipeline"
+msgstr "Ja, automatisch eine Pipeline konfigurieren"
+
+msgid "You and users will see this label."
+msgstr "Sie und die Benutzer sehen diesen Namen."
+
+msgctxt "firststep"
+msgid "You do not have any data sources selected"
+msgstr "Sie haben keine Datenquellen ausgewählt."
+
+msgctxt "firststep"
+msgid "You do not have any pipelines configured"
+msgstr "Sie haben noch keine Pipelines konfiguriert"
+
+#~ msgctxt "firststep"
+#~ msgid " Yes, add my <code>~/Documents</code> folder"
+#~ msgstr "Ja, füge meinen Ordner <code>~/Documents</code> hinzu."
+
+#~ msgctxt "form_label"
+#~ msgid "Additional internal port"
 #~ msgstr ""
-
-#~ msgid "Download done"
-#~ msgstr ""
-
-#~ msgctxt "form_placeholder"
-#~ msgid "My model"
-#~ msgstr "Mein Modell"
 
 #~ msgctxt "heading"
 #~ msgid "Connect or download a suggested language model"
 #~ msgstr "Sprachmodell anbinden oder herunterladen"
 
-#~ msgctxt "button"
-#~ msgid "Start"
-#~ msgstr ""
-
 #~ msgctxt "flash"
-#~ msgid "Started the pipeline"
-#~ msgstr "Pipeline gestartet"
+#~ msgid "Could not save the file"
+#~ msgstr "Die Datei konnte nicht gespeichert werden"
 
-#~ msgctxt "form_label"
-#~ msgid "RAG service"
-#~ msgstr ""
-
-#~ msgctxt "form_label"
-#~ msgid "Vector store"
-#~ msgstr ""
-
-#~ msgid "You can always do the data import later."
-#~ msgstr "Sie können den Datenimport auch später starten."
-
-#~ msgctxt "column_heading"
-#~ msgid "Path"
-#~ msgstr "Pfad"
-
-#~ msgctxt "column_heading"
-#~ msgid "Storage directory path"
-#~ msgstr "Speicherpfad"
+#~ msgctxt "status"
+#~ msgid "Currently running: %(pipeline)s"
+#~ msgstr "Derzeit läuft: %(pipeline)s"
 
 #~ msgctxt "column_heading"
 #~ msgid "Data sources"
 #~ msgstr "Datenquellen"
 
-#~ msgctxt "column_heading"
-#~ msgid "Ports"
-#~ msgstr "Ports"
-
-#~ msgctxt "column_heading"
-#~ msgid "Status"
-#~ msgstr "Status"
-
 #~ msgctxt "tooltip"
-#~ msgid "succeeded"
-#~ msgstr "erfolgreich"
+#~ msgid "Do the import once and stop"
+#~ msgstr ""
 
-#~ msgctxt "tooltip"
-#~ msgid "failed"
-#~ msgstr "fehlgeschlagen"
+#~ msgid "Download done"
+#~ msgstr ""
 
-#~ msgctxt "button"
-#~ msgid "Open"
-#~ msgstr "Öffnen"
-
-#~ msgctxt "button"
-#~ msgid "More"
-#~ msgstr "Mehr"
-
-#~ msgctxt "heading"
-#~ msgid "Sharepoint"
+#~ msgid "Download failed"
 #~ msgstr ""
 
 #~ msgctxt "heading"
 #~ msgid "Drupal"
 #~ msgstr ""
 
-#~ msgctxt "tooltip"
-#~ msgid "Do the import once and stop"
+#~ msgctxt "form_label"
+#~ msgid "Internal RAG service"
 #~ msgstr ""
 
 #~ msgctxt "button"
+#~ msgid "More"
+#~ msgstr "Mehr"
+
+#~ msgctxt "form_placeholder"
+#~ msgid "My model"
+#~ msgstr "Mein Modell"
+
+#~ msgctxt "button"
 #~ msgid "One time import"
+#~ msgstr ""
+
+#~ msgctxt "button"
+#~ msgid "Open"
+#~ msgstr "Öffnen"
+
+#~ msgctxt "button"
+#~ msgid "Optimization"
+#~ msgstr ""
+
+#~ msgctxt "column_heading"
+#~ msgid "Path"
+#~ msgstr "Pfad"
+
+#~ msgctxt "column_heading"
+#~ msgid "Ports"
+#~ msgstr "Ports"
+
+#~ msgctxt "form_label"
+#~ msgid "RAG service"
+#~ msgstr ""
+
+#~ msgctxt "heading"
+#~ msgid "Sharepoint"
+#~ msgstr ""
+
+#~ msgctxt "button"
+#~ msgid "Start"
 #~ msgstr ""
 
 #~ msgctxt "button"
@@ -788,19 +963,37 @@ msgstr "läuft"
 #~ msgid "Start the AI chat. Requires import to be already completed"
 #~ msgstr ""
 
-#~ msgctxt "form_label"
-#~ msgid "Additional internal port"
-#~ msgstr ""
+#~ msgctxt "flash"
+#~ msgid "Started the pipeline"
+#~ msgstr "Pipeline gestartet"
 
-#~ msgctxt "form_label"
-#~ msgid "Internal RAG service"
-#~ msgstr ""
+#~ msgctxt "column_heading"
+#~ msgid "Status"
+#~ msgstr "Status"
+
+#~ msgctxt "column_heading"
+#~ msgid "Storage directory path"
+#~ msgstr "Speicherpfad"
 
 #~ msgctxt "form_label"
 #~ msgid "User interface"
 #~ msgstr ""
 
-#~ msgctxt "flash"
-#~ msgid "Could not save the file"
-#~ msgstr "Die Datei konnte nicht gespeichert werden"
+#~ msgctxt "form_label"
+#~ msgid "Vector store"
+#~ msgstr ""
+
+#~ msgid "You can always do the data import later."
+#~ msgstr "Sie können den Datenimport auch später starten."
+
+#~ msgctxt "tooltip"
+#~ msgid "failed"
+#~ msgstr "fehlgeschlagen"
+
+#~ msgid "running"
+#~ msgstr "läuft"
+
+#~ msgctxt "tooltip"
+#~ msgid "succeeded"
+#~ msgstr "erfolgreich"
 
