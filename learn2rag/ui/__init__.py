@@ -198,7 +198,9 @@ def create_app(config: dict[str, Any]={}) -> Flask:
         # https://github.com/pallets/werkzeug/blob/main/examples/httpbasicauth.py
         if conf := app.config.get('SIMPLE_AUTH'):
             auth = request.authorization
-            if not auth or not (auth.username == str(conf['username']) and auth.password == str(conf['password'])):
+            username_ok = secrets.compare_digest(str(auth.username if auth else '').encode('utf-8'), str(conf['username']).encode('utf-8'))
+            password_ok = secrets.compare_digest(str(auth.password if auth else '').encode('utf-8'), str(conf['password']).encode('utf-8'))
+            if not (auth and username_ok and password_ok):
                 return werkzeug.wrappers.Response('login required', 401, {"WWW-Authenticate": f'Basic realm="Learn2RAG"'})
         return None
 

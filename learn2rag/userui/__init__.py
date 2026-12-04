@@ -1,4 +1,8 @@
 import argparse
+import logging
+import os
+import secrets
+from pathlib import Path
 
 import uvicorn
 
@@ -16,6 +20,27 @@ class ArgumentParser(argparse.ArgumentParser):
         self.add_argument('--basic-username', type=str, default='')
         self.add_argument('--basic-password', type=str, default='')
         self.add_argument('--brand-text', default=None)
+        self.add_argument('--session-secret-file', type=Path, default=None,
+                          help='file with the session secret; created if missing, so logins survive restarts')
+
+
+def load_session_secret(path: Path | None) -> str | None:
+    """Read the session secret from `path`, creating it with a random one on first use."""
+    if path is None:
+        return None
+    try:
+        secret = path.read_text().strip()
+        if secret:
+            return secret
+    except FileNotFoundError:
+        pass
+    secret = secrets.token_urlsafe(32)
+    # Only readable by the user running the chat
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, 'w') as file:
+        file.write(secret)
+    logging.info('Created session secret file %s', path)
+    return secret
 
 
 def main(args: argparse.Namespace) -> None:
@@ -24,6 +49,7 @@ def main(args: argparse.Namespace) -> None:
         basic_username=args.basic_username,
         basic_password=args.basic_password,
         brand_text=args.brand_text,
+        session_secret=load_session_secret(args.session_secret_file),
     )
     uvicorn.run(
         app,
