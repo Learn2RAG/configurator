@@ -71,6 +71,14 @@ def llm_client(cls: type[LLMClient]) -> type[LLMClient]:
     llms[cls.ID] = cls; return cls
 
 
+def mask_secret(value: str | SecretStr | None) -> str:
+    '''For logs and UI: only the end of a long secret stays visible, short secrets are hidden completely'''
+    secret = value.get_secret_value() if isinstance(value, SecretStr) else (value or '')
+    if not secret:
+        return ''
+    return '…' + secret[-4:] if len(secret) >= 12 else '***'
+
+
 DEFAULT_TEMPERATURE = 0.0
 '''Used when a model has no probed temperature: deterministic answers work best for demos'''
 
@@ -222,7 +230,7 @@ def create_chat_model(*, api: LLMApi, url: str, token: str | None, model: str, p
         'num_ctx': num_ctx,
         'temperature': temperature,
     }
-    logger.debug('Using LLM args: %s', llm_kwargs)
+    logger.debug('Using LLM args: %s', {**llm_kwargs, 'token': mask_secret(llm_kwargs['token'])})
     return llms[api](**llm_kwargs).chat_model
 
 

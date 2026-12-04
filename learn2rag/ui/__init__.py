@@ -205,6 +205,8 @@ def create_app(config: dict[str, Any]={}) -> Flask:
                 return werkzeug.wrappers.Response('login required', 401, {"WWW-Authenticate": 'Basic realm="Learn2RAG"'})
         return None
 
+    app.jinja_env.filters['mask_secret'] = learn2rag.pipeline.llm.mask_secret
+
     @app.context_processor
     def inject_info() -> dict[str, Any]:
         return {
