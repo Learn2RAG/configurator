@@ -26,7 +26,7 @@
         {% endif %}
       </td>
       <td>{{ model.url }}</td>
-      <td>{{ model.token }}</td>
+      <td><code>{{ model.token | mask_secret }}</code></td>
       <td>{{ model.model }}</td>
       <td>
         <form method="POST" action="{{ url_for('model_action', name=name) }}" hx-boost="true" hx-confirm="{{gettext('Are you sure you want to remove this language model configuration: %(label)s?', label=model.label)}}">
