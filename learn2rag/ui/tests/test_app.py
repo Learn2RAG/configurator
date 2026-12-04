@@ -14,7 +14,7 @@ from pydantic import ValidationError
 from werkzeug.datastructures import MultiDict
 
 from .. import create_app
-from ...pipeline import llm
+from ...pipeline import llm, llm_probe
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +40,18 @@ def client(app: Flask) -> Generator[FlaskClient]:
     yield app.test_client()
 
 
+PROBED_SETTINGS = {'reasoning': False, 'temperature': 0.0}
+OLLAMA_NUM_CTX = 8192
+
+
 class TestModels:
+    @pytest.fixture(autouse=True)
+    def probe(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        '''The probe needs a running language model, a successful one is assumed'''
+        monkeypatch.setattr(llm_probe, 'probe_model', lambda **_: llm_probe.ProbeResult(settings=dict(PROBED_SETTINGS)))
+        monkeypatch.setattr(llm_probe, 'check_ollama_model', lambda **_: llm_probe.OllamaCheck(loaded=True))
+        monkeypatch.setattr(llm_probe, 'ollama_num_ctx', lambda **_: OLLAMA_NUM_CTX)
+
     def test_index(self, app: Flask, client: FlaskClient) -> None:
         res = client.get('/models')
         assert res.status_code == 200
@@ -62,6 +73,7 @@ class TestModels:
             'model': 'test_model',
             'token': 'test_token',
             'url': 'http://xn--e1afmkfd.xn--80akhbyknj4f/',
+            **PROBED_SETTINGS,
         })
 
     def test_create_local(self, app: Flask, client: FlaskClient) -> None:
@@ -79,7 +91,25 @@ class TestModels:
             'model': 'test_model',
             'token': '',
             'url': 'http://127.0.0.1:11434/',
+            'num_ctx': OLLAMA_NUM_CTX,
+            **PROBED_SETTINGS,
         })
+
+    def test_create_probe_failure(self, app: Flask, client: FlaskClient, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(llm_probe, 'probe_model', lambda **_: llm_probe.ProbeResult(error=llm_probe.UNAUTHORIZED, detail='HTTP 401'))
+        res = client.post('/models', data={
+            'api': llm.OpenAIClient.ID.value,
+            'label': 'Test label',
+            'model': 'test_model',
+            'token': 'test_token',
+            'url': 'http://пример.испытание/',
+        })
+        files = list((Path(app.instance_path) / 'data' / 'models').glob('*.yml'))
+        assert len(files) == 0
+        # The form is shown again for corrections, but without the token
+        assert res.status_code == 200
+        assert 'value="Test label"' in res.text
+        assert 'test_token' not in res.text
 
     def test_create_unsupported(self, app: Flask, client: FlaskClient) -> None:
         with suppress(ValidationError):
@@ -110,6 +140,7 @@ class TestModels:
             'model': 'test_model',
             'token': 'test_token',
             'url': 'http://xn--e1afmkfd.xn--80akhbyknj4f/',
+            **PROBED_SETTINGS,
         })
 
 

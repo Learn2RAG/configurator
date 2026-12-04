@@ -16,6 +16,10 @@ msgstr ""
 "Generated-By: Babel 2.18.0\n"
 
 #, python-format
+msgid "%(message)s Details: %(detail)s"
+msgstr ""
+
+#, python-format
 msgid "%(num)d data source configuration"
 msgid_plural "%(num)d data source configurations"
 msgstr[0] ""
@@ -604,6 +608,9 @@ msgctxt "title"
 msgid "Pipelines"
 msgstr ""
 
+msgid "Please wait"
+msgstr ""
+
 msgctxt "form_label"
 msgid "Ports"
 msgstr ""
@@ -759,7 +766,52 @@ msgctxt "header"
 msgid "Storage directory path"
 msgstr ""
 
+msgid "The API URL does not point to a language model API. Check the API type and the API URL. For OpenAI compatible APIs the URL usually ends with /v1, for Ollama servers select the API type Ollama."
+msgstr ""
+
+msgid "The API URL is not reachable. Check the API URL and the network connection."
+msgstr ""
+
+msgid "The API server reported an error, for example a timeout while loading the language model. Try again later."
+msgstr ""
+
+msgid "The access token was rejected. Check the access token."
+msgstr ""
+
+#: learn2rag/ui/templates/models_add.html
+msgctxt "form_placeholder"
+msgid "Enter the access token again, if required"
+msgstr ""
+
+msgid "The language model configuration could not be saved."
+msgstr ""
+
+msgid "The language model could not be tested."
+msgstr ""
+
+#, python-format
+msgid "The language model is being loaded into memory, please wait (%(seconds)s s)"
+msgstr ""
+
+msgid "The language model is being tested, please wait"
+msgstr ""
+
 msgid "The language model is downloading, please wait"
+msgstr ""
+
+msgid "The language model is not available on the Ollama server. Download it there first or check the language model name."
+msgstr ""
+
+msgid "The language model is tested before it is saved. This can take a moment."
+msgstr ""
+
+msgid "The language model rejected all test requests."
+msgstr ""
+
+msgid "The language model was not found. Check the language model name and the API URL."
+msgstr ""
+
+msgid "The language model was not loaded into memory in time. Try again later."
 msgstr ""
 
 msgctxt "flash"
