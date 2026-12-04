@@ -59,6 +59,13 @@ DEFAULT_TEMPERATURE = 0.0
 '''Used when a model has no probed temperature: deterministic answers work best for demos'''
 
 
+DEFAULT_OLLAMA_NUM_CTX = 65536
+'''
+Used when a model has no num_ctx. Otherwise Ollama may choose the full context of the model
+(e.g. 262144 tokens for qwen3), which occupies a whole GPU and leaves no memory for embeddings.
+'''
+
+
 # First @llm_client would be the default in UI when adding an external model
 @llm_client
 class OpenAIClient(LLMClient):
@@ -93,8 +100,7 @@ class OllamaClient(LLMClient):
         extra: dict[str, Any] = {}
         if reasoning is not None:
             extra['reasoning'] = reasoning
-        if num_ctx is not None:
-            extra['num_ctx'] = num_ctx
+        extra['num_ctx'] = num_ctx if num_ctx is not None else DEFAULT_OLLAMA_NUM_CTX
         if temperature is not None:
             extra['temperature'] = temperature
         self.chat_model = ChatOllama(
