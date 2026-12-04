@@ -28,6 +28,7 @@ from learn2rag.compose import Project
 from learn2rag.evaluation.tools import read_dataset_qa
 import learn2rag.data
 import learn2rag.pipeline.llm
+from learn2rag.pipeline import llm_probe
 from ..bootstrap import setup_flask as learn2rag_bootstrap_setup
 from ..importer.utils.import_state import ImportState
 
@@ -290,8 +291,98 @@ def create_app(config: dict[str, Any]={}) -> Flask:
             app.logger.warning("Ollama not available: %s", e)
         return ollama_models
 
+    def probe_error_message(result: llm_probe.ProbeResult) -> str:
+        messages = {
+            llm_probe.UNREACHABLE: gettext('The API URL is not reachable. Check the API URL and the network connection.'),
+            llm_probe.UNAUTHORIZED: gettext('The access token was rejected. Check the access token.'),
+            llm_probe.NOT_AN_API: gettext('The API URL does not point to a language model API. Check the API type and the API URL. For OpenAI compatible APIs the URL usually ends with /v1, for Ollama servers select the API type Ollama.'),
+            llm_probe.MODEL_NOT_FOUND: gettext('The language model was not found. Check the language model name and the API URL.'),
+            llm_probe.NOT_DOWNLOADED: gettext('The language model is not available on the Ollama server. Download it there first or check the language model name.'),
+            llm_probe.LOAD_TIMEOUT: gettext('The language model was not loaded into memory in time. Try again later.'),
+            llm_probe.SERVER_ERROR: gettext('The API server reported an error, for example a timeout while loading the language model. Try again later.'),
+            llm_probe.UNSUPPORTED: gettext('The language model rejected all test requests.'),
+            llm_probe.FAILED: gettext('The language model could not be tested.'),
+        }
+        message = messages.get(result.error or '', messages[llm_probe.FAILED])
+        return str(gettext('%(message)s Details: %(detail)s', message=message, detail=result.detail))
+
+    # Background probes of Ollama models, which have to be loaded into memory first
+    model_probe_jobs: dict[str, dict[str, Any]] = {}
+    failed_model_forms: dict[str, dict[str, Any]] = {}
+    model_probe_lock = threading.Lock()
+
+    def suggested_num_ctx(model: str) -> int | None:
+        for suggested in app.config.get('SUGGESTED_MODELS', {}).values():
+            suggested_config = suggested.get('config', {})
+            if suggested_config.get('model') == model and suggested_config.get('num_ctx') is not None:
+                return int(suggested_config['num_ctx'])
+        return None
+
+    def without_token(form: Any) -> dict[str, Any]:
+        '''Forms shown again after an error never contain the token, the user has to enter it again'''
+        return {key: value for key, value in form.items() if key != 'token'}
+
+    def start_model_probe(entry: dict[str, Any], form: dict[str, Any], save_on_failure: bool) -> str:
+        job_id = secrets.token_urlsafe(8)
+        job: dict[str, Any] = {
+            'entry': entry, 'form': without_token(form), 'save_on_failure': save_on_failure,
+            'state': 'loading', 'elapsed': 0.0, 'result': None, 'saved': False,
+        }
+
+        def run() -> None:
+            nonlocal entry
+            entry = job['entry'] = with_ollama_num_ctx(entry)
+            kwargs = {'url': entry['url'], 'token': entry['token'], 'model': entry['model'],
+                      'num_ctx': entry.get('num_ctx')}
+            result = llm_probe.load_ollama_model(
+                **kwargs, on_wait=lambda elapsed: job.update(elapsed=elapsed))
+            if result is None:
+                job['state'] = 'testing'
+                result = llm_probe.probe_model(api=entry['api'], **kwargs)
+            # Save here, not when the browser polls, so closing the page does not lose the model
+            saved = result.ok or save_on_failure
+            if saved:
+                try:
+                    save_model(entry, result)
+                except Exception:
+                    app.logger.exception('Failed to save language model %s', entry['label'])
+                    saved = False
+            # The token is not needed anymore, do not keep it in memory until the browser asks
+            job.update(state='done', result=result, saved=saved, entry=without_token(entry))
+
+        with model_probe_lock:
+            model_probe_jobs[job_id] = job
+        threading.Thread(target=run, daemon=True, name=f'model-probe-{job_id}').start()
+        return job_id
+
+    def save_model(entry: dict[str, Any], probe: llm_probe.ProbeResult) -> None:
+        '''Stores the model; independent of any request, so it also works from the probe thread'''
+        learn2rag.data.create_entry(app.instance_path, 'models', {**entry, **(probe.settings or {})})
+
+    def with_ollama_num_ctx(entry: dict[str, Any]) -> dict[str, Any]:
+        '''The context the model is tested with has to be the one used later, so it is stored'''
+        if entry['api'] != learn2rag.pipeline.llm.OllamaClient.ID or entry.get('num_ctx') is not None:
+            return entry
+        num_ctx = suggested_num_ctx(entry['model']) or llm_probe.ollama_num_ctx(
+            url=entry['url'], token=entry['token'], model=entry['model'])
+        return {**entry, 'num_ctx': num_ctx}
+
+    def flash_model_added(entry: dict[str, Any]) -> None:
+        flash(pgettext('flash', 'Added a new language model configuration: %(label)s', label=entry['label']))
+
+    def render_model_form(form: dict[str, Any]) -> str:
+        return render_template(
+            'models_page.html',
+            ollama_models=list_ollama_models(),
+            model_form=without_token(form),
+        )
+
     @app.get('/models')
     def models_list() -> 'str | werkzeug.wrappers.response.Response':
+        with model_probe_lock:
+            form = failed_model_forms.pop(request.args.get('retry', ''), None)
+        if form is not None:
+            return render_model_form(form)
         return render_template(
             'models_page.html',
             ollama_models=list_ollama_models(),
@@ -322,16 +413,68 @@ def create_app(config: dict[str, Any]={}) -> Flask:
             ok = False
             flash(gettext('API is not supported: %(api)s', api=api), 'error')
         if ok:
-            label = request.form.get('label', model)
-            learn2rag.data.create_entry(app.instance_path, 'models', {
-                'label': label,
+            entry: dict[str, Any] = {
+                'label': request.form.get('label', model),
                 'url': url,
                 'token': token,
                 'model': model,
                 'api': api,
-            })
-            flash(pgettext('flash', 'Added a new language model configuration: %(label)s', label=label))
+            }
+            if api == learn2rag.pipeline.llm.OllamaClient.ID:
+                check = llm_probe.check_ollama_model(url=url, token=token, model=model)
+                if check.error is not None:
+                    flash(probe_error_message(check.error), 'error')
+                    return render_model_form(request.form)
+                if not check.loaded:
+                    # Loading may take minutes, continue in the background
+                    job_id = start_model_probe(entry, dict(request.form), save_on_failure=False)
+                    return redirect(url_for('model_probing', job_id=job_id))
+            entry = with_ollama_num_ctx(entry)
+            probe = llm_probe.probe_model(api=api, url=url, token=token, model=model,
+                                          num_ctx=entry.get('num_ctx'))
+            if not probe.ok:
+                # Stay on the form, so the user can correct the configuration
+                flash(probe_error_message(probe), 'error')
+                return render_model_form(request.form)
+            save_model(entry, probe)
+            flash_model_added(entry)
         return redirect(url_for('models_list'))
+
+    @app.get('/models/probe/<job_id>')
+    def model_probing(job_id: str) -> 'str | werkzeug.wrappers.response.Response':
+        if job_id not in model_probe_jobs:
+            return flask_redirect(url_for('models_list'))
+        return render_template('model_probing_page.html', job_id=job_id)
+
+    @app.get('/models/probe/<job_id>/status')
+    def model_probing_status(job_id: str) -> 'str | werkzeug.wrappers.response.Response':
+        with model_probe_lock:
+            job = model_probe_jobs.get(job_id)
+            if job is not None and job['state'] == 'done':
+                del model_probe_jobs[job_id]
+        if job is None:
+            res = make_response('')
+            res.headers['HX-Redirect'] = url_for('models_list')
+            return res
+        if job['state'] != 'done':
+            return render_template('model_probing.html', job=job)
+        probe: llm_probe.ProbeResult = job['result']
+        target = url_for('models_list')
+        if job['saved']:
+            flash_model_added(job['entry'])
+            if not probe.ok:
+                # The model is downloaded anyway, it was kept with the default settings
+                flash(probe_error_message(probe), 'error')
+        elif probe.ok or job['save_on_failure']:
+            flash(gettext('The language model configuration could not be saved.'), 'error')
+        else:
+            flash(probe_error_message(probe), 'error')
+            with model_probe_lock:
+                failed_model_forms[job_id] = job['form']
+            target = url_for('models_list', retry=job_id)
+        res = make_response('')
+        res.headers['HX-Redirect'] = target
+        return res
 
     @app.get('/models/download')
     def model_pulling() -> 'str | werkzeug.wrappers.response.Response':
@@ -342,16 +485,16 @@ def create_app(config: dict[str, Any]={}) -> Flask:
             ollama_models = list_ollama_models()
             if any(ollama_model.model == model for ollama_model in ollama_models):
                 status = 'success'
-                learn2rag.data.create_entry(app.instance_path, 'models', {
+                flash(pgettext('flash', 'Downloaded a language model: %(model)s', model=model))
+                job_id = start_model_probe({
                     'label': model,
                     'url': 'http://127.0.0.1:' + str(app.config['OLLAMA']['port']) + '/',
                     'token': '',
                     'model': model,
                     'api': learn2rag.pipeline.llm.OllamaClient.ID,
-                })
-                flash(pgettext('flash', 'Downloaded a language model: %(model)s', model=model))
+                }, {}, save_on_failure=True)
                 res = make_response(render_template('model_pulling_success.html'))
-                res.headers['HX-Redirect'] = url_for('models_list')
+                res.headers['HX-Redirect'] = url_for('model_probing', job_id=job_id)
                 return res
             else:
                 flash(pgettext('flash', 'Failed to download a language model: %(model)s', model=model), 'error')

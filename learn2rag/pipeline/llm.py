@@ -66,7 +66,6 @@ def mask_secret(value: str | SecretStr | None) -> str:
 DEFAULT_TEMPERATURE = 0.0
 '''Used when a model has no probed temperature: deterministic answers work best for demos'''
 
-
 DEFAULT_OLLAMA_NUM_CTX = 65536
 '''
 Used when a model has no num_ctx. Otherwise Ollama may choose the full context of the model
@@ -82,11 +81,21 @@ class OpenAIClient(LLMClient):
     LABEL = 'OpenAI'
 
     def __init__(self, *, url: str, token: SecretStr, model: str, proxy: str | None,
-                 temperature: float | None = DEFAULT_TEMPERATURE, **_: Any) -> None:
+                 reasoning: bool | str | None = None, temperature: float | None = DEFAULT_TEMPERATURE,
+                 max_tokens: int | None = None, timeout: float | None = None, **_: Any) -> None:
         # None means: use the provider default
         extra: dict[str, Any] = {}
+        if reasoning is False:
+            extra['reasoning_effort'] = 'none'
+        elif isinstance(reasoning, str):
+            extra['reasoning_effort'] = reasoning
         if temperature is not None:
             extra['temperature'] = temperature
+        if max_tokens is not None:
+            extra['max_tokens'] = max_tokens
+        if timeout is not None:
+            extra['timeout'] = timeout
+            extra['max_retries'] = 0
         self.chat_model = ChatOpenAI(
             model=model,
             base_url=url,
@@ -103,7 +112,8 @@ class OllamaClient(LLMClient):
 
     def __init__(self, *, url: str, token: str | None, model: str, proxy: str | None,
                  reasoning: bool | str | None = None, num_ctx: int | None = None,
-                 temperature: float | None = DEFAULT_TEMPERATURE) -> None:
+                 temperature: float | None = DEFAULT_TEMPERATURE,
+                 max_tokens: int | None = None, timeout: float | None = None, **_: Any) -> None:
         # None means: use the model/Ollama default
         extra: dict[str, Any] = {}
         if reasoning is not None:
@@ -111,6 +121,8 @@ class OllamaClient(LLMClient):
         extra['num_ctx'] = num_ctx if num_ctx is not None else DEFAULT_OLLAMA_NUM_CTX
         if temperature is not None:
             extra['temperature'] = temperature
+        if max_tokens is not None:
+            extra['num_predict'] = max_tokens
         self.chat_model = ChatOllama(
             model=model,
             base_url=url,
@@ -118,7 +130,7 @@ class OllamaClient(LLMClient):
             client_kwargs={
                 'headers': {'Authorization': f'Bearer {token}'} if token else {},
                 'proxy': proxy,
-                'timeout': _ollama_timeout(),
+                'timeout': httpx.Timeout(timeout) if timeout is not None else _ollama_timeout(),
             },
         )
 

@@ -17,6 +17,10 @@ msgstr ""
 "Generated-By: Babel 2.18.0\n"
 
 #, python-format
+msgid "%(message)s Details: %(detail)s"
+msgstr "%(message)s Details: %(detail)s"
+
+#, python-format
 msgid "%(num)d data source configuration"
 msgid_plural "%(num)d data source configurations"
 msgstr[0] "%(num)d Datenquellenkonfiguration"
@@ -605,6 +609,9 @@ msgctxt "title"
 msgid "Pipelines"
 msgstr "Pipelines"
 
+msgid "Please wait"
+msgstr "Bitte warten"
+
 msgctxt "form_label"
 msgid "Ports"
 msgstr "Ports"
@@ -760,8 +767,53 @@ msgctxt "header"
 msgid "Storage directory path"
 msgstr "Speicherpfad"
 
+msgid "The API URL does not point to a language model API. Check the API type and the API URL. For OpenAI compatible APIs the URL usually ends with /v1, for Ollama servers select the API type Ollama."
+msgstr "Die API-URL zeigt nicht auf eine Sprachmodell-API. Prüfen Sie den API-Typ und die API-URL. Bei OpenAI-kompatiblen APIs endet die URL meist auf /v1, für Ollama-Server wählen Sie den API-Typ Ollama."
+
+msgid "The API URL is not reachable. Check the API URL and the network connection."
+msgstr "Die API-URL ist nicht erreichbar. Prüfen Sie die API-URL und die Netzwerkverbindung."
+
+msgid "The API server reported an error, for example a timeout while loading the language model. Try again later."
+msgstr "Der API-Server hat einen Fehler gemeldet, zum Beispiel eine Zeitüberschreitung beim Laden des Sprachmodells. Versuchen Sie es später erneut."
+
+msgid "The access token was rejected. Check the access token."
+msgstr "Das Zugriffstoken wurde abgelehnt. Prüfen Sie das Zugriffstoken."
+
+#: learn2rag/ui/templates/models_add.html
+msgctxt "form_placeholder"
+msgid "Enter the access token again, if required"
+msgstr "Zugriffstoken erneut eingeben, falls erforderlich"
+
+msgid "The language model configuration could not be saved."
+msgstr "Die Konfiguration des Sprachmodells konnte nicht gespeichert werden."
+
+msgid "The language model could not be tested."
+msgstr "Das Sprachmodell konnte nicht getestet werden."
+
+#, python-format
+msgid "The language model is being loaded into memory, please wait (%(seconds)s s)"
+msgstr "Das Sprachmodell wird in den Speicher geladen, bitte warten (%(seconds)s s)"
+
+msgid "The language model is being tested, please wait"
+msgstr "Das Sprachmodell wird getestet, bitte warten"
+
 msgid "The language model is downloading, please wait"
 msgstr "Das Sprachmodell wird heruntergeladen, bitte warten"
+
+msgid "The language model is not available on the Ollama server. Download it there first or check the language model name."
+msgstr "Das Sprachmodell ist auf dem Ollama-Server nicht vorhanden. Laden Sie es dort zuerst herunter oder prüfen Sie den Modellnamen."
+
+msgid "The language model is tested before it is saved. This can take a moment."
+msgstr "Das Sprachmodell wird vor dem Speichern getestet. Das kann einen Moment dauern."
+
+msgid "The language model rejected all test requests."
+msgstr "Das Sprachmodell hat alle Testanfragen abgelehnt."
+
+msgid "The language model was not found. Check the language model name and the API URL."
+msgstr "Das Sprachmodell wurde nicht gefunden. Prüfen Sie den Modellnamen und die API-URL."
+
+msgid "The language model was not loaded into memory in time. Try again later."
+msgstr "Das Sprachmodell wurde nicht rechtzeitig in den Speicher geladen. Versuchen Sie es später erneut."
 
 msgctxt "flash"
 msgid "The requested data source configuration is not found"

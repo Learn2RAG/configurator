@@ -1,16 +1,16 @@
 <div class="accordion" id="accordionCreate">
   <div class="accordion-item">
     <h2 class="accordion-header">
-      <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#collapseCreateConnect" aria-expanded="false" aria-controls="collapseCreateConnect" title="{{pgettext('tooltip', 'Expand to connect an external language model via API')}}">
+      <button class="accordion-button{% if not (model_form and model_form.get('ollama') != 'use') %} collapsed{% endif %}" type="button" data-bs-toggle="collapse" data-bs-target="#collapseCreateConnect" aria-expanded="false" aria-controls="collapseCreateConnect" title="{{pgettext('tooltip', 'Expand to connect an external language model via API')}}">
         {{pgettext('heading', 'Connect an external language model')}}
       </button>
     </h2>
-    <div id="collapseCreateConnect" class="accordion-collapse collapse" data-bs-parent="#accordionCreate">
+    <div id="collapseCreateConnect" class="accordion-collapse collapse{% if model_form and model_form.get('ollama') != 'use' %} show{% endif %}" data-bs-parent="#accordionCreate">
       <div class="accordion-body">
         <form method="POST" action="{{ url_for('model_create') }}">
           <div class="mb-3">
             <label for="label" class="form-label">{{pgettext('form_label', 'Label')}}</label>
-            <input required="required" class="form-control" name="label" title="{{pgettext('tooltip', 'A custom display name for this language model')}}">
+            <input required="required" class="form-control" name="label" value="{{ model_form.get('label', '') if model_form else '' }}" title="{{pgettext('tooltip', 'A custom display name for this language model')}}">
           </div>
           <div class="mb-3">
             <label for="api" class="form-label">{{pgettext('form_label', 'API type')}}</label>
@@ -19,7 +19,7 @@
               {% if llm_client.LABEL %}
               <option
                 value="{{ llm_client.ID }}"
-                {% if loop.first %}
+                {% if (model_form and model_form.get('api') == llm_client.ID) or (not model_form and loop.first) %}
                 selected="selected"
                 {% endif %}
                 >{{ llm_client.LABEL }}</option>
@@ -32,17 +32,18 @@
             <div class="alert alert-warning">
               {{gettext('If you use a model from an external provider, they will see your data.')}}
             </div>
-            <input required="required" type="url" class="form-control" name="url" title="{{pgettext('tooltip', 'For example: https://example.com/api')}}">
+            <input required="required" type="url" class="form-control" name="url" value="{{ model_form.get('url', '') if model_form else '' }}" title="{{pgettext('tooltip', 'For example: https://example.com/api')}}">
           </div>
           <div class="mb-3">
             <label for="token" class="form-label">{{pgettext('form_label', 'Access token')}}</label>
-            <input class="form-control" name="token" title="{{pgettext('tooltip', 'Enter the access token for the API, if required')}}">
+            <input class="form-control" type="password" autocomplete="new-password" name="token" {% if model_form %}placeholder="{{pgettext('form_placeholder', 'Enter the access token again, if required')}}"{% endif %} title="{{pgettext('tooltip', 'Enter the access token for the API, if required')}}">
           </div>
           <div class="mb-3">
             <label for="model" class="form-label">{{pgettext('form_label', 'Language model')}}</label>
-            <input required="required" class="form-control" name="model" title="{{pgettext('tooltip', 'For example: %(model)s', model=firststeps_model.get('config', {}).get('model'))}}">
+            <input required="required" class="form-control" name="model" value="{{ model_form.get('model', '') if model_form else '' }}" title="{{pgettext('tooltip', 'For example: %(model)s', model=firststeps_model.get('config', {}).get('model'))}}">
           </div>
           <button type="submit" class="btn btn-primary" title="{{pgettext('tooltip', 'Save this language model')}}">{{pgettext('button', 'Save')}}</button>
+          <div class="form-text">{{gettext('The language model is tested before it is saved. This can take a moment.')}}</div>
         </form>
       </div>
     </div>
@@ -123,11 +124,11 @@
   {% if ollama_models %}
   <div class="accordion-item">
     <h2 class="accordion-header">
-      <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#collapseCreateOllamaSelect" aria-expanded="false" aria-controls="collapseCreateOllamaSelect" title="{{pgettext('tooltip', 'Expand to select a previously downloaded model')}}">
+      <button class="accordion-button{% if not (model_form and model_form.get('ollama') == 'use') %} collapsed{% endif %}" type="button" data-bs-toggle="collapse" data-bs-target="#collapseCreateOllamaSelect" aria-expanded="false" aria-controls="collapseCreateOllamaSelect" title="{{pgettext('tooltip', 'Expand to select a previously downloaded model')}}">
         {{pgettext('heading', 'Use previously downloaded model')}}
       </button>
     </h2>
-    <div id="collapseCreateOllamaSelect" class="accordion-collapse collapse" data-bs-parent="#accordionCreate">
+    <div id="collapseCreateOllamaSelect" class="accordion-collapse collapse{% if model_form and model_form.get('ollama') == 'use' %} show{% endif %}" data-bs-parent="#accordionCreate">
       <div class="accordion-body">
         <form method="POST">
           <div class="mb-3">

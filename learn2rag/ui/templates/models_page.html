@@ -10,7 +10,7 @@
     {{pgettext('button', 'Add a new language model')}}
   </button>
 </p>
-<div class="collapse" id="collapseCreate">
+<div class="collapse{% if model_form %} show{% endif %}" id="collapseCreate">
   <div class="card card-body">
     {% include 'models_add.html' %}
   </div>

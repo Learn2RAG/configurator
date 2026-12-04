@@ -1,0 +1,11 @@
+{% extends 'base.html' %}
+
+{% block header %}
+  <h1>{% block title %}{{pgettext('title', 'Language models')}}{% endblock %}</h1>
+{% endblock %}
+
+{% block content %}
+<div hx-get="{{ url_for('model_probing_status', job_id=job_id) }}" hx-trigger="load, every 3s" hx-swap="innerHTML">
+  {% include 'model_probing.html' %}
+</div>
+{% endblock %}
