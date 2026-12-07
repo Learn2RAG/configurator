@@ -18,7 +18,7 @@
               {% for llm_client in llm.llms.values() %}
               {% if llm_client.LABEL %}
               <option
-                value="{{ llm_client.ID }}"
+                value="{{ llm_client.ID.value }}"
                 {% if loop.first %}
                 selected="selected"
                 {% endif %}

@@ -5,7 +5,7 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 
 from qdrant_client.http.models import ScoredPoint
 from .chat import ASSISTANT_ROLES, Message
-from .llm import get_llm
+from .llm import create_chat_model_from_env as get_llm
 from .judges import judge_answer_relevance
 
 logger = logging.getLogger(__name__)

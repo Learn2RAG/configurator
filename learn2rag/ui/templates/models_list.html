@@ -14,9 +14,9 @@
     <tr>
       <td title="{{ name }}">{{ model.label }}</td>
       <td>
-        {% if model.api in llm.llms %}
-        {% if llm.llms[model.api].LABEL %}
-        {{ llm.llms[model.api].LABEL }}
+        {% if model.api in llm.LLMApi %}
+        {% if llm.llms[llm.LLMApi(model.api)].LABEL %}
+        {{ llm.llms[llm.LLMApi(model.api)].LABEL }}
         {% else %}
         <code>{{ model.api }}</code>
         {% endif %}

@@ -47,7 +47,7 @@ class TestModels:
 
     def test_create_remote(self, app: Flask, client: FlaskClient) -> None:
         client.post('/models', data={
-            'api': llm.OpenAIClient.ID,
+            'api': llm.OpenAIClient.ID.value,
             'label': 'Test label',
             'model': 'test_model',
             'token': 'test_token',
@@ -57,7 +57,7 @@ class TestModels:
         assert len(files) == 1
         file = files[0]
         TestCase().assertDictEqual(yaml.safe_load(file.open()), {
-            'api': llm.OpenAIClient.ID,
+            'api': llm.OpenAIClient.ID.value,
             'label': 'Test label',
             'model': 'test_model',
             'token': 'test_token',
@@ -66,7 +66,7 @@ class TestModels:
 
     def test_create_local(self, app: Flask, client: FlaskClient) -> None:
         client.post('/models', data={
-            'api': llm.OllamaClient.ID,
+            'api': llm.OllamaClient.ID.value,
             'label': 'Test label',
             'model': 'test_model',
         })
@@ -74,7 +74,7 @@ class TestModels:
         assert len(files) == 1
         file = files[0]
         TestCase().assertDictEqual(yaml.safe_load(file.open()), {
-            'api': llm.OllamaClient.ID,
+            'api': llm.OllamaClient.ID.value,
             'label': 'Test label',
             'model': 'test_model',
             'token': '',
@@ -95,7 +95,7 @@ class TestModels:
 
     def test_sanitize(self, app: Flask, client: FlaskClient) -> None:
         client.post('/models', data={
-            'api': llm.OpenAIClient.ID,
+            'api': llm.OpenAIClient.ID.value,
             'label': ' Test label ',
             'model': ' test_model ',
             'token': ' test_token ',
@@ -105,7 +105,7 @@ class TestModels:
         assert len(files) == 1
         file = files[0]
         TestCase().assertDictEqual(yaml.safe_load(file.open()), {
-            'api': llm.OpenAIClient.ID,
+            'api': llm.OpenAIClient.ID.value,
             'label': 'Test label',
             'model': 'test_model',
             'token': 'test_token',
