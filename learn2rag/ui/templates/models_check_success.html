@@ -1,0 +1,8 @@
+<div class="alert alert-success">
+  {{gettext('API connection succeded.')}}
+</div>
+<datalist id="model-list">
+  {% for value, label in models.items() %}
+  <option value="{{value}}">{{label}}</option>
+  {% endfor %}
+</datalist>

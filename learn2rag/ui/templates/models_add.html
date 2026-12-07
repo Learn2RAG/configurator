@@ -7,14 +7,19 @@
     </h2>
     <div id="collapseCreateConnect" class="accordion-collapse collapse" data-bs-parent="#accordionCreate">
       <div class="accordion-body">
-        <form method="POST" action="{{ url_for('model_create') }}">
+        <form method="POST" action="{{ url_for('model_create') }}"
+              hx-get="{{url_for('model_check')}}"
+              hx-trigger="input changed target:.model-check delay:1s"
+              hx-target="#model-check-result"
+              hx-on::before-send="document.getElementById('model-check-result').replaceChildren()"
+              >
           <div class="mb-3">
             <label for="label" class="form-label">{{pgettext('form_label', 'Label')}}</label>
-            <input required="required" class="form-control" name="label" title="{{pgettext('tooltip', 'A custom display name for this language model')}}">
+            <input class="form-control" name="label" title="{{pgettext('tooltip', 'A custom display name for this language model')}}">
           </div>
           <div class="mb-3">
             <label for="api" class="form-label">{{pgettext('form_label', 'API type')}}</label>
-            <select required="required" class="form-select" name="api" title="{{pgettext('tooltip', 'Select the API type of the language model provider')}}">
+            <select required="required" class="form-select model-check" name="api" title="{{pgettext('tooltip', 'Select the API type of the language model provider')}}">
               {% for llm_client in llm.llms.values() %}
               {% if llm_client.LABEL %}
               <option
@@ -32,15 +37,17 @@
             <div class="alert alert-warning">
               {{gettext('If you use a model from an external provider, they will see your data.')}}
             </div>
-            <input required="required" type="url" class="form-control" name="url" title="{{pgettext('tooltip', 'For example: https://example.com/api')}}">
+            <input required="required" type="url" class="form-control model-check" name="url" title="{{pgettext('tooltip', 'For example: https://example.com/api')}}">
           </div>
           <div class="mb-3">
             <label for="token" class="form-label">{{pgettext('form_label', 'Access token')}}</label>
-            <input class="form-control" name="token" title="{{pgettext('tooltip', 'Enter the access token for the API, if required')}}">
+            <input class="form-control model-check" name="token" title="{{pgettext('tooltip', 'Enter the access token for the API, if required')}}">
+          </div>
+          <div class="mb-3" id="model-check-result">
           </div>
           <div class="mb-3">
             <label for="model" class="form-label">{{pgettext('form_label', 'Language model')}}</label>
-            <input required="required" class="form-control" name="model" title="{{pgettext('tooltip', 'For example: %(model)s', model=firststeps_model.get('config', {}).get('model'))}}">
+            <input class="form-control" name="model" title="{{pgettext('tooltip', 'For example: %(model)s', model=firststeps_model.get('config', {}).get('model'))}}" list="model-list">
           </div>
           <button type="submit" class="btn btn-primary" title="{{pgettext('tooltip', 'Save this language model')}}">{{pgettext('button', 'Save')}}</button>
         </form>

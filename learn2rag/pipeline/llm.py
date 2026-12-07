@@ -2,13 +2,17 @@ import logging
 import os
 import threading
 import httpx
+from abc import abstractmethod
 from enum import Enum
+
+import ollama
 from pydantic import SecretStr
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, SystemMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_ollama import ChatOllama
 from langchain_openai import ChatOpenAI
+from openai import OpenAI
 from typing import Any, ClassVar
 from openai import AsyncOpenAI
 from ragas.llms import llm_factory
@@ -53,6 +57,11 @@ class LLMClient():
 
     chat_model: BaseChatModel
 
+    @staticmethod
+    @abstractmethod
+    def models(url: str, token: str) -> dict[str, str]:
+        pass
+
 
 llms: dict[LLMApi, type[LLMClient]] = {}
 '''A dict holding supported LLM client classes'''
@@ -76,6 +85,15 @@ class OpenAIClient(LLMClient):
             base_url=url,
             api_key=token,
         )
+
+    @staticmethod
+    def models(url: str, token: str) -> dict[str, str]:
+        client = OpenAI(
+            api_key=token,
+            base_url=url,
+            max_retries=0,
+        )
+        return {model.id: str(model) for model in client.models.list()}
 
 
 @llm_client
@@ -103,6 +121,14 @@ class OllamaClient(LLMClient):
                 'timeout': _ollama_timeout(),
             },
         )
+
+    @staticmethod
+    def models(url: str, token: str) -> dict[str, str]:
+        client = ollama.Client(
+            host=url,
+            headers={'Authorization': f'Bearer {token}'} if token != '' else {},
+        )
+        return {model.model: str(model) for model in client.list().models if model.model is not None}
 
 
 class TestFakeChatModel(BaseChatModel):

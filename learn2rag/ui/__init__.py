@@ -317,6 +317,16 @@ def create_app(config: dict[str, Any]={}) -> Flask:
         'local_llm_url': 'http://127.0.0.1:' + str(app.config['OLLAMA']['port']) + '/',
     }
 
+    @app.get('/check/model')
+    @validate_input('args', TypeAdapter(LanguageModelInput), model_input_context)
+    def model_check(*, data: LanguageModelInput) -> 'str | werkzeug.wrappers.response.Response':
+        try:
+            cls = learn2rag.pipeline.llm.llms[data.api]
+            return render_template('models_check_success.html', models=cls.models(str(data.url), data.token))
+        except Exception as e:
+            app.logger.exception('Language model check failed')
+            return render_template('models_check_failure.html', message=e)
+
     @app.post('/models')
     @validate_input('form', TypeAdapter(LanguageModelInput), model_input_context)
     def model_create(*, data: LanguageModelInput) -> 'str | werkzeug.wrappers.response.Response':
