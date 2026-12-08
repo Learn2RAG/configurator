@@ -1,4 +1,9 @@
-<form method="POST">
+<form method="POST"
+      hx-get="{{url_for('source_check')}}"
+      hx-trigger="input changed target:[name=path] delay:1s"
+      hx-target="#source-local-check-result"
+      hx-on::before-send="document.getElementById('source-local-check-result').replaceChildren()"
+      >
   <input type="hidden" name="type" value="local"/>
   <div class="mb-3">
     <div class="alert alert-warning">
@@ -7,17 +12,20 @@
   </div>
   <div class="mb-3">
     <label for="label" class="form-label">{{pgettext('form_label', 'Label')}}</label>
-    <input required="required" class="form-control" name="label" title="{{pgettext('tooltip', 'A custom display name for this data source')}}">
+    <input class="form-control" name="label" title="{{pgettext('tooltip', 'A custom display name for this data source')}}">
   </div>
   <div class="mb-3">
     <label for="path" class="form-label">{{pgettext('form_label', 'Path on the local filesystem')}}</label>
     <input type="text" pattern="\S(?:.*\S)?" class="form-control" name="path" required="required"
+           list="path-list"
            {% if is_windows %}
            title="{{pgettext('tooltip', 'For example: %(path)s', example_local_path)}}"
            {% else %}
            title="{{pgettext('tooltip', 'For example: /home/user/Documents')}}"
            {% endif %}
            >
+  </div>
+  <div class="mb-3" id="source-local-check-result">
   </div>
   <div class="mb-3">
     <label for="failure_threshold" class="form-label">{{ pgettext('form_label', 'Failure threshold') }}</label>

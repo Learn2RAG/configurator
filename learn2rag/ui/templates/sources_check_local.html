@@ -1,0 +1,20 @@
+{% if ok %}
+{% if exists %}
+<div class="alert alert-success">
+  {{gettext('The provided path exists.')}}
+</div>
+{% else %}
+<div class="alert alert-warning">
+  {{gettext('The provided path does not exist.')}}
+</div>
+{% endif %}
+<datalist id="path-list">
+  {% for value in paths %}
+  <option value="{{value}}"></option>
+  {% endfor %}
+</datalist>
+{% else %}
+<div class="alert alert-danger">
+  {{gettext('Possible issue: %(message)s', message=message)}}
+</div>
+{% endif %}
