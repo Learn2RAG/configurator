@@ -1,3 +1,4 @@
+from functools import wraps
 from pathlib import Path
 import atexit
 import importlib
@@ -10,14 +11,14 @@ import signal
 import socket
 import threading
 import time
-import tomllib
-from typing import Any
+from typing import Any, Callable, ParamSpec, TypeVar
 import urllib
-from itertools import islice
 
 from babel import negotiate_locale
 from flask import Flask, flash, redirect as flask_redirect, render_template, request, make_response, url_for
 from flask_babel import Babel, gettext, ngettext, pgettext  # type: ignore[import-untyped]
+from pydantic import ValidationError, TypeAdapter
+from werkzeug.wrappers import Response
 import flask.logging
 import ollama
 import uvicorn
@@ -29,6 +30,9 @@ from learn2rag.evaluation.tools import read_dataset_qa
 import learn2rag.data
 import learn2rag.pipeline.llm
 from ..bootstrap import setup_flask as learn2rag_bootstrap_setup
+from ..data.models import LanguageModelInput
+from ..data.pipelines import PipelineInput
+from ..data.sources import DataSourceInput, DataSourceInputAdapter
 from ..importer.utils.import_state import ImportState
 
 
@@ -40,8 +44,6 @@ from ..utils import (
     save_data_path,
     vc_commit_id,
 )
-
-from datetime import datetime
 
 import platformdirs
 
@@ -198,8 +200,10 @@ def create_app(config: dict[str, Any]={}) -> Flask:
         # https://github.com/pallets/werkzeug/blob/main/examples/httpbasicauth.py
         if conf := app.config.get('SIMPLE_AUTH'):
             auth = request.authorization
-            if not auth or not (auth.username == str(conf['username']) and auth.password == str(conf['password'])):
-                return werkzeug.wrappers.Response('login required', 401, {"WWW-Authenticate": f'Basic realm="Learn2RAG"'})
+            username_ok = secrets.compare_digest(str(auth.username if auth else '').encode('utf-8'), str(conf['username']).encode('utf-8'))
+            password_ok = secrets.compare_digest(str(auth.password if auth else '').encode('utf-8'), str(conf['password']).encode('utf-8'))
+            if not (auth and username_ok and password_ok):
+                return werkzeug.wrappers.Response('login required', 401, {"WWW-Authenticate": 'Basic realm="Learn2RAG"'})
         return None
 
     @app.context_processor
@@ -238,8 +242,7 @@ def create_app(config: dict[str, Any]={}) -> Flask:
             project = start_project('ollama', components_template_path / 'ollama.yml', Path(app.instance_path) / 'ollama', app.config['OLLAMA'])
             setattr(app, 'ollama_client', ollama.Client(host='http://localhost:' + str(app.config['OLLAMA']['port'])))
         except Exception as e:
-            app.logger.exception(e)
-            app.logger.warning('Ollama is already running or failed to start')
+            app.logger.exception('Ollama is already running or failed to start')
 
     @app.context_processor
     def inject_version() -> dict[str, str | None]:
@@ -256,12 +259,27 @@ def create_app(config: dict[str, Any]={}) -> Flask:
         except FileNotFoundError:
             # storage directory may be not created yet
             app.logger.info('Directory was not removed since it does not exist: %s', storage_path)
-            pass
         except Exception as e:
             app.logger.error('Failed to remove directory: %s, %s', storage_path, e)
             flash(pgettext('flash', 'Failed to remove directory: %(path)s: %(message)s', path=storage_path, message=e), 'error')
             return False
         return True
+
+    P = ParamSpec("P")
+    R = TypeVar("R")
+    def validate_input(attr: str, adapter: TypeAdapter[Any], context: dict[str, Any] | None = None) -> Callable[[Callable[P, R]], Callable[P, R | Response]]:
+        def decorator(handler: Callable[P, R]) -> Callable[P, R | Response]:
+            @wraps(handler)
+            def wrapper(*args: P.args, **kwargs: P.kwargs) -> R | Response:
+                try:
+                    data = adapter.validate_python(getattr(request, attr), context=context)
+                except ValidationError as e:
+                    app.logger.exception('Input validation failed')
+                    flash(pgettext('flash', 'Problem with your input: %(message)s', message='; '.join(f'{ed['loc']}: {ed['msg']}' for ed in e.errors())))
+                    return redirect(request.url)
+                return handler(*args, data=data, **kwargs)
+            return wrapper
+        return decorator
 
     @app.get('/')
     def start() -> 'str | werkzeug.wrappers.response.Response':
@@ -295,72 +313,44 @@ def create_app(config: dict[str, Any]={}) -> Flask:
             ollama_models=list_ollama_models(),
         )
 
+    model_input_context = {
+        'local_llm_url': 'http://127.0.0.1:' + str(app.config['OLLAMA']['port']) + '/',
+    }
+
     @app.post('/models')
-    def model_create() -> 'str | werkzeug.wrappers.response.Response':
-        ok = True
-        model = request.form['model']
-        api = request.form['api']
+    @validate_input('form', TypeAdapter(LanguageModelInput), model_input_context)
+    def model_create(*, data: LanguageModelInput) -> 'str | werkzeug.wrappers.response.Response':
+        if request.form.get('ollama') == 'pull':
+            if data.api == learn2rag.pipeline.llm.LLMApi.Ollama:
+                # TODO setup tokens for locally running ollama
+                if data.model.find(':') == -1:
+                    data.model += ':latest'
+                start_project('ollama_download', components_template_path / 'ollama-download.yml', Path(app.instance_path) / 'ollama_download', {'model': data.model})
+                return flask_redirect(url_for('model_pulling', model=data.model, api=data.api.value))
 
-        has_ssl = bool(app.config.get('TLS'))
-        protocol = 'https' if has_ssl else 'http'
-
-        if api == learn2rag.pipeline.llm.OllamaClient.ID:
-            url = request.form.get('url') or 'http://127.0.0.1:' + str(app.config['OLLAMA']['port']) + '/'
-            # TODO setup tokens for locally running ollama
-            token = request.form.get('token') or ''
-            if request.form.get('ollama') == 'pull':
-                if model.find(':') == -1:
-                    model += ':latest'
-                start_project('ollama_download', components_template_path / 'ollama-download.yml', Path(app.instance_path) / 'ollama_download', {'model': model})
-                return flask_redirect(url_for('model_pulling', model=model))
-        elif api == learn2rag.pipeline.llm.OpenAIClient.ID:
-            url = request.form['url']
-            token = request.form['token']
-        else:
-            ok = False
-            flash(gettext('API is not supported: %(api)s', api=api), 'error')
-        if ok:
-            label = request.form.get('label', model)
-            learn2rag.data.create_entry(app.instance_path, 'models', {
-                'label': label,
-                'url': url,
-                'token': token,
-                'model': model,
-                'api': api,
-            })
-            flash(pgettext('flash', 'Added a new language model configuration: %(label)s', label=label))
+        learn2rag.data.create_entry(app.instance_path, 'models', data.model_dump())
+        flash(pgettext('flash', 'Added a new language model configuration: %(label)s', label=data.label))
         return redirect(url_for('models_list'))
 
     @app.get('/models/download')
-    def model_pulling() -> 'str | werkzeug.wrappers.response.Response':
-        model = request.args['model']
+    @validate_input('args', TypeAdapter(LanguageModelInput), model_input_context)
+    def model_pulling(*, data: LanguageModelInput) -> 'str | werkzeug.wrappers.response.Response':
         ollama_downloader = Project.get('ollama_download')
+        if ollama_downloader is not None and ollama_downloader.running:
+            return render_template('model_pulling.html')
         if ollama_downloader is not None and not ollama_downloader.running:
             ollama_downloader.remove()
             ollama_models = list_ollama_models()
-            if any(ollama_model.model == model for ollama_model in ollama_models):
-                status = 'success'
-                learn2rag.data.create_entry(app.instance_path, 'models', {
-                    'label': model,
-                    'url': 'http://127.0.0.1:' + str(app.config['OLLAMA']['port']) + '/',
-                    'token': '',
-                    'model': model,
-                    'api': learn2rag.pipeline.llm.OllamaClient.ID,
-                })
-                flash(pgettext('flash', 'Downloaded a language model: %(model)s', model=model))
+            if any(ollama_model.model == data.model for ollama_model in ollama_models):
+                learn2rag.data.create_entry(app.instance_path, 'models', data.model_dump())
+                flash(pgettext('flash', 'Downloaded a language model: %(model)s', model=data.model))
                 res = make_response(render_template('model_pulling_success.html'))
                 res.headers['HX-Redirect'] = url_for('models_list')
                 return res
-            else:
-                flash(pgettext('flash', 'Failed to download a language model: %(model)s', model=model), 'error')
-                res = make_response(render_template('model_pulling_failure.html'))
-                res.headers['HX-Redirect'] = url_for('models_list')
-                return res
-        elif ollama_downloader is None:
-            raise Exception('Unexpected downloader state')
-        return render_template(
-            'model_pulling.html',
-        )
+        flash(pgettext('flash', 'Failed to download a language model: %(model)s', model=data.model), 'error')
+        res = make_response(render_template('model_pulling_failure.html'))
+        res.headers['HX-Redirect'] = url_for('models_list')
+        return res
 
     @app.post('/models/<name>')
     def model_action(name: str) -> 'str | werkzeug.wrappers.response.Response':
@@ -386,42 +376,10 @@ def create_app(config: dict[str, Any]={}) -> Flask:
         )
 
     @app.post('/sources')
-    def source_create() -> 'str | werkzeug.wrappers.response.Response':
-        label = request.form['label']
-        data: dict[str, Any] = request.form.to_dict()
-        for field in [
-                'content_types',
-                'issue_types',
-                'projects',
-        ]:
-            if field in data:
-                data[field] = list(map(str.strip, data[field].split(',')))
-                if len(data[field]) == 1 and len(data[field][0]) == 0:
-                    data[field] = []
-        for field in [
-                'include_comments',
-        ]:
-            if field in data:
-                data[field] = request.form.getlist(field)[-1] == 'yes'
-        for field in [
-                'depth',
-                'failure_threshold',
-                'page_size',
-        ]:
-            if field in data:
-                if data[field] not in (None, ''):
-                    data[field] = int(data[field])
-                else:
-                    del data[field]
-        if data.get('type') == 'web':
-            data.setdefault('depth', -1)
-        for field in [
-                'object_ids',
-        ]:
-            if field in data:
-                data[field] = request.form.getlist(field)
-        learn2rag.data.create_entry(app.instance_path, 'sources', data)
-        flash(pgettext('flash', 'Added a new data source configuration: %(label)s', label=label))
+    @validate_input('form', DataSourceInputAdapter)
+    def source_create(*, data: DataSourceInput) -> 'str | werkzeug.wrappers.response.Response':
+        learn2rag.data.create_entry(app.instance_path, 'sources', data.model_dump())
+        flash(pgettext('flash', 'Added a new data source configuration: %(label)s', label=data.label))
         return redirect(url_for('sources_list'))
 
     @app.post('/sources/<name>')
@@ -451,15 +409,10 @@ def create_app(config: dict[str, Any]={}) -> Flask:
         return render_template(template, **context)
 
     @app.post('/pipelines')
-    def pipeline_create() -> 'str | werkzeug.wrappers.response.Response':
-        label = request.form['label']
-        data: dict[str, Any] = request.form.to_dict()
-        data.pop('now', None)
-        data['ports'] = [int(port) for port in request.form.getlist("ports") if port]
-        data['sources'] = request.form.getlist('sources')
-        data['import_schedule_interval_hours'] = float(data['import_schedule_interval_hours'])
-        name = learn2rag.data.create_entry(app.instance_path, 'pipelines', data)
-        flash(pgettext('flash', 'Added a new pipeline configuration: %(label)s', label=label))
+    @validate_input('form', TypeAdapter(PipelineInput))
+    def pipeline_create(*, data: PipelineInput) -> 'str | werkzeug.wrappers.response.Response':
+        name = learn2rag.data.create_entry(app.instance_path, 'pipelines', data.model_dump())
+        flash(pgettext('flash', 'Added a new pipeline configuration: %(label)s', label=data.label))
         if request.form.get('now'):
             pipeline = learn2rag.data.get_entry(app.instance_path, 'pipelines', name)
             assert pipeline is not None
@@ -567,8 +520,7 @@ def create_app(config: dict[str, Any]={}) -> Flask:
             else:
                 flash(pgettext('flash', 'Failed to start the pipeline: %(label)s', label=pipeline['label']), 'error')
         except Exception as e:
-            app.logger.exception(e)
-            app.logger.error('Could not start the pipeline: %s (%s)', pipeline['label'], name)
+            app.logger.exception('Could not start the pipeline: %s (%s)', pipeline['label'], name)
             flash(pgettext('flash', 'Could not start the pipeline: %(message)s', message=e), 'error')
 
         # TODO "load" the corresponding Ollama model
@@ -617,8 +569,8 @@ def create_app(config: dict[str, Any]={}) -> Flask:
             training_file = request.files['trainingFile']
             training_file.save(storage_path / 'training.csv')
             flash(pgettext('flash', 'Training data file saved'))
-        except Exception as e:
-            app.logger.exception(e)
+        except Exception:
+            app.logger.exception('Could not save the training data file')
             flash(pgettext('flash', 'Could not save the training data file'), 'error')
         return redirect(url_for('pipeline_details', name=name))
 
@@ -642,8 +594,7 @@ def create_app(config: dict[str, Any]={}) -> Flask:
                 stop_project(name)
                 flash(pgettext('flash', 'Stopped the pipeline'))
             except Exception as e:
-                app.logger.exception(e)
-                app.logger.error('Could not stop the pipeline')
+                app.logger.exception('Could not stop the pipeline')
                 flash(pgettext('flash', 'Could not stop the pipeline: %(message)s', message=e), 'error')
         return redirect(url_for('pipeline_details', name=name))
 
