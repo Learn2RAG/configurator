@@ -10,7 +10,10 @@
     {{pgettext('button', 'Add a new pipeline')}}
   </button>
 </p>
-<div class="collapse" id="collapseCreate">
+<div class="
+            collapse
+            {% if pipelines | length == 0 %}show{% endif %}
+            " id="collapseCreate">
   <div class="card card-body">
     {% include 'pipelines_add.html' %}
   </div>

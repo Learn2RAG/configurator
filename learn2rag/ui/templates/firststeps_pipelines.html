@@ -17,8 +17,10 @@
         <button type="submit" class="btn btn-primary" title="{{pgettext('tooltip', 'Create and start a pipeline with your first language model and all data sources')}}">🪄 {{ pgettext('firststep', 'Yes, automatically configure a pipeline') }}</button>
       </form>
     </div>
+    {% if request.path != '/pipelines' %}
     <div class="btn-group me-2" role="group">
       <a href="{{ url_for('pipelines_list') }}" class="btn btn-link" id="firststeps_pipelines_more" title="{{pgettext('tooltip', 'Configure a pipeline yourself')}}">{{ pgettext('firststep', 'More options') }}</a>
     </div>
+    {% endif %}
   </div>
 </div>

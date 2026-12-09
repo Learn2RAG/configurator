@@ -10,7 +10,10 @@
     {{pgettext('button', 'Add a new data source')}}
   </button>
 </p>
-<div class="collapse" id="collapseCreate">
+<div class="
+            collapse
+            {% if sources | length == 0 %}show{% endif %}
+            " id="collapseCreate">
   <div class="card card-body">
     {% include 'sources_add.html' %}
   </div>

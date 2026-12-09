@@ -5,6 +5,7 @@
 </form>
 {% endmacro %}
 
+{% if pipelines | length != 0 %}
 <div class="list-group" id="pipelines_list" hx-swap-oob="true" hx-get="" hx-trigger="every 15s" hx-swap="none">
   {% for name, pipeline in pipelines.items() %}
   <a
@@ -36,3 +37,4 @@
   </a>
   {% endfor %}
 </div>
+{% endif %}
