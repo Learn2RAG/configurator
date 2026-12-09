@@ -38,7 +38,7 @@ class DataSourceAuthType(str, Enum):
 
 class DataSourceInput(BaseModel):
     label: Annotated[str, StringConstraints(strip_whitespace=True)] = ''
-    failure_threshold: int | None
+    failure_threshold: int | None = 5
     _handle_multidict = model_validator(mode='before')(handle_multidict)
 
 
