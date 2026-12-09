@@ -4,8 +4,6 @@ import time
 import unittest
 import sys
 
-from unittest import mock
-
 import psutil
 
 from .. import Project, con, process_running, process_start, same_process_start
@@ -91,25 +89,12 @@ class ComposeTestCase(unittest.TestCase):
         assert process_running(pid)
         assert process_running(pid, start)
         # same pid, but another process
-        assert not process_running(pid, start + '0')
+        assert not process_running(pid, 'time:0.0')
 
     def test_same_process_start(self) -> None:
         assert same_process_start('time:1000.0', 'time:1000.5')
         assert not same_process_start('time:1000.0', 'time:1002.0')
-        assert same_process_start('linux:boot:123', 'linux:boot:123')
-        assert not same_process_start('linux:boot:123', 'linux:boot:124')
-        # same start time since boot, but after a reboot
-        assert not same_process_start('linux:boot:123', 'linux:other:123')
-
-    @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux only')
-    def test_process_start_ignores_wall_clock_on_linux(self) -> None:
-        pid = os.getpid()
-        start = process_start(pid)
-        assert start is not None and start.startswith('linux:')
-        # psutil's create_time() shifts when the system clock is set
-        with mock.patch.object(psutil.Process, 'create_time', return_value=0.0):
-            assert process_start(pid) == start
-            assert process_running(pid, start)
+        assert same_process_start('time:1000.0', 'time:999.5')
 
     @unittest.skipUnless(hasattr(os, 'getuid') and os.getuid() != 0, 'needs POSIX and a non-root user')
     def test_process_running_other_user_without_create_time(self) -> None:
@@ -126,7 +111,7 @@ class ComposeTestCase(unittest.TestCase):
         pid, start = con.execute(
             'SELECT pid, process_start FROM services WHERE project = ?', (name,)).fetchone()
         assert start == process_start(pid)
-        con.execute("UPDATE services SET process_start = process_start || '0' WHERE project = ?", (name,))
+        con.execute("UPDATE services SET process_start = 'time:0.0' WHERE project = ?", (name,))
         con.commit()
         return psutil.Process(pid)
 

@@ -56,7 +56,7 @@ ALTER TABLE services ADD process_start TEXT;
 ''']
 
 # How far a process's start time may differ from the recorded one before the
-# pid counts as reused, where it is a wall-clock time (not on Linux).
+# pid counts as reused.
 CREATE_TIME_TOLERANCE = 1.0
 
 
@@ -106,32 +106,15 @@ def init_db(con: sqlite3.Connection) -> None:
             logger.debug('Database initialization: %s', e)
 
 
-def _linux_boot_id() -> str | None:
-    try:
-        return Path('/proc/sys/kernel/random/boot_id').read_text().strip()
-    except OSError:
-        return None
-
-
 def process_start(pid: int) -> str | None:
     """A key that identifies the process `pid` among all processes that ever
     had this pid, or None if there is no such process.
 
-    On Linux it is the boot id and the start time in clock ticks since boot,
-    read from /proc. psutil's create_time() is derived from the wall clock
-    there and shifts when the system clock is set (NTP, manually), which
-    would make a running process look like another one. Elsewhere the start
-    time is stored by the operating system and create_time() is stable.
+    It is the process's start time from psutil's create_time(), the same on
+    every operating system. On Linux that time is derived from the wall clock
+    and shifts when the system clock is set (NTP, manually), so start times
+    are compared with a tolerance (see same_process_start).
     """
-    if sys.platform.startswith('linux') and (boot_id := _linux_boot_id()):
-        try:
-            stat = Path(f'/proc/{pid}/stat').read_text()
-        except OSError:
-            return None
-        # the command name in parentheses may contain spaces; field 22
-        # (starttime) is the 20th after the closing parenthesis
-        start_ticks = stat[stat.rindex(')') + 2:].split()[19]
-        return f'linux:{boot_id}:{start_ticks}'
     try:
         return f'time:{psutil.Process(pid).create_time()!r}'
     except psutil.Error:
