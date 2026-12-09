@@ -152,7 +152,6 @@ def create_app(config: dict[str, Any]={}) -> Flask:
     # create and configure the app
     default_instance_path = save_data_path('Learn2RAG', 'instance')
 
-    example_local_path = r'C:\Users\User\Documents' if is_windows() else '/home/user/Documents'
     app = Flask(
         __name__,
         instance_path=config.get('flask', {}).get('instance_path', default_instance_path),
@@ -371,7 +370,7 @@ def create_app(config: dict[str, Any]={}) -> Flask:
     def sources_list() -> 'str | werkzeug.wrappers.response.Response':
         return render_template(
             'sources_page.html',
-            example_local_path=example_local_path,
+            example_local_path=docs_dir,
             example_drupal_content_types='article, page, recipe',
         )
 
