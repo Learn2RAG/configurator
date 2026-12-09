@@ -408,6 +408,11 @@ def create_app(config: dict[str, Any]={}) -> Flask:
         template = 'pipelines_list.html' if request.headers.get('HX-Request') else 'pipelines_page.html'
         return render_template(template, **context)
 
+    @app.get('/check/pipeline')
+    @validate_input('args', TypeAdapter(PipelineInput))
+    def pipeline_check(*, data: PipelineInput) -> 'str | werkzeug.wrappers.response.Response':
+        return render_template(f'pipelines_check.html', **data.check())
+
     @app.post('/pipelines')
     @validate_input('form', TypeAdapter(PipelineInput))
     def pipeline_create(*, data: PipelineInput) -> 'str | werkzeug.wrappers.response.Response':
