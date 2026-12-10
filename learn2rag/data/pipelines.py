@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal, Self
 
 from pydantic import (
     BaseModel,
@@ -23,3 +23,14 @@ class PipelineInput(BaseModel):
     chat_proxy_url: AnyHttpUrl | Literal[''] = ''
     ports: Annotated[list[Annotated[int, Field(ge=1, le=65535)]], BeforeValidator(remove_empty_items)] = []
     _handle_multidict = model_validator(mode='before')(handle_multidict)
+
+    @model_validator(mode='after')
+    def set_label(self) -> Self:
+        if self.label == '':
+            self.label = str(self.storage_path)
+        return self
+
+    def check(self) -> dict[str, Any]:
+        return {
+            'storage_exists': Path(self.storage_path).exists(),
+        }

@@ -1,15 +1,22 @@
-<form method="POST">
+<form method="POST"
+      hx-get="{{url_for('source_check')}}"
+      hx-trigger="input changed target:[name=base_url] delay:1s"
+      hx-target="#source-drupal-check-result"
+      hx-on::before-send="document.getElementById('source-drupal-check-result').replaceChildren()"
+      >
   <input type="hidden" name="type" value="drupal"/>
   <div class="mb-3">
     <label for="label" class="form-label">{{pgettext('form_label', 'Label')}}</label>
-    <input required="required" class="form-control" name="label" title="{{pgettext('tooltip', 'A custom display name for this data source')}}">
+    <input class="form-control" name="label" title="{{pgettext('tooltip', 'A custom display name for this data source')}}">
     <div class="alert alert-secondary">
       {{gettext('You and users will see this label.')}}
     </div>
   </div>
   <div class="mb-3">
     <label for="path" class="form-label">{{pgettext('form_label', 'Base URL')}}</label>
-    <input class="form-control" name="base_url" required="required" title="{{pgettext('tooltip', 'For example: %(example)s', example='')}}"/>
+    <input type="url" class="form-control" name="base_url" required="required" title="{{pgettext('tooltip', 'For example: %(example)s', example='')}}"/>
+  </div>
+  <div class="mb-3" id="source-drupal-check-result">
   </div>
   <div class="mb-3">
     <label for="path" class="form-label">{{pgettext('form_label', 'Content types')}}</label>

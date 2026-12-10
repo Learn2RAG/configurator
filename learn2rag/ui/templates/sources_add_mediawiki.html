@@ -1,12 +1,19 @@
-<form method="POST">
+<form method="POST"
+      hx-get="{{url_for('source_check')}}"
+      hx-trigger="input changed target:[name=base_url] delay:1s"
+      hx-target="#source-mediawiki-check-result"
+      hx-on::before-send="document.getElementById('source-mediawiki-check-result').replaceChildren()"
+      >
   <input type="hidden" name="type" value="mediawiki"/>
   <div class="mb-3">
     <label for="label" class="form-label">{{pgettext('form_label', 'Label')}}</label>
-    <input required="required" class="form-control" name="label" title="{{pgettext('tooltip', 'A custom display name for this data source')}}">
+    <input class="form-control" name="label" title="{{pgettext('tooltip', 'A custom display name for this data source')}}">
   </div>
   <div class="mb-3">
     <label for="path" class="form-label">{{pgettext('form_label', 'Base URL')}}</label>
-    <input class="form-control" name="base_url" required="required" title="{{pgettext('tooltip', 'For example: %(example)s', example='https://www.mediawiki.org/api.php')}}"/>
+    <input type="url" class="form-control" name="base_url" required="required" title="{{pgettext('tooltip', 'For example: %(example)s', example='https://www.mediawiki.org/api.php')}}"/>
+  </div>
+  <div class="mb-3" id="source-mediawiki-check-result">
   </div>
   <!-- TODO namespaces -->
   <!-- TODO page_size -->

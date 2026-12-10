@@ -32,7 +32,7 @@ import learn2rag.pipeline.llm
 from ..bootstrap import setup_flask as learn2rag_bootstrap_setup
 from ..data.models import LanguageModelInput
 from ..data.pipelines import PipelineInput
-from ..data.sources import DataSourceInput, DataSourceInputAdapter
+from ..data.sources import DataSourceInputAdapter, DataSourceInputUnion
 from ..importer.utils.import_state import ImportState
 
 
@@ -152,7 +152,6 @@ def create_app(config: dict[str, Any]={}) -> Flask:
     # create and configure the app
     default_instance_path = save_data_path('Learn2RAG', 'instance')
 
-    example_local_path = r'C:\Users\User\Documents' if is_windows() else '/home/user/Documents'
     app = Flask(
         __name__,
         instance_path=config.get('flask', {}).get('instance_path', default_instance_path),
@@ -275,7 +274,8 @@ def create_app(config: dict[str, Any]={}) -> Flask:
                     data = adapter.validate_python(getattr(request, attr), context=context)
                 except ValidationError as e:
                     app.logger.exception('Input validation failed')
-                    flash(pgettext('flash', 'Problem with your input: %(message)s', message='; '.join(f'{ed['loc']}: {ed['msg']}' for ed in e.errors())))
+                    if request.method == 'POST':
+                        flash(pgettext('flash', 'Problem with your input: %(message)s', message='; '.join(f'{ed['loc']}: {ed['msg']}' for ed in e.errors())))
                     return redirect(request.url)
                 return handler(*args, data=data, **kwargs)
             return wrapper
@@ -381,13 +381,18 @@ def create_app(config: dict[str, Any]={}) -> Flask:
     def sources_list() -> 'str | werkzeug.wrappers.response.Response':
         return render_template(
             'sources_page.html',
-            example_local_path=example_local_path,
+            example_local_path=docs_dir,
             example_drupal_content_types='article, page, recipe',
         )
 
+    @app.get('/check/source')
+    @validate_input('args', DataSourceInputAdapter)
+    def source_check(*, data: DataSourceInputUnion) -> 'str | werkzeug.wrappers.response.Response':
+        return render_template(f'sources_check_{data.type.value}.html', **data.check())
+
     @app.post('/sources')
     @validate_input('form', DataSourceInputAdapter)
-    def source_create(*, data: DataSourceInput) -> 'str | werkzeug.wrappers.response.Response':
+    def source_create(*, data: DataSourceInputUnion) -> 'str | werkzeug.wrappers.response.Response':
         learn2rag.data.create_entry(app.instance_path, 'sources', data.model_dump())
         flash(pgettext('flash', 'Added a new data source configuration: %(label)s', label=data.label))
         return redirect(url_for('sources_list'))
@@ -417,6 +422,11 @@ def create_app(config: dict[str, Any]={}) -> Flask:
         }
         template = 'pipelines_list.html' if request.headers.get('HX-Request') else 'pipelines_page.html'
         return render_template(template, **context)
+
+    @app.get('/check/pipeline')
+    @validate_input('args', TypeAdapter(PipelineInput))
+    def pipeline_check(*, data: PipelineInput) -> 'str | werkzeug.wrappers.response.Response':
+        return render_template(f'pipelines_check.html', **data.check())
 
     @app.post('/pipelines')
     @validate_input('form', TypeAdapter(PipelineInput))

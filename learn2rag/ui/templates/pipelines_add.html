@@ -1,7 +1,12 @@
-<form method="POST" id="addPipeline">
+<form method="POST" id="addPipeline"
+      hx-get="{{url_for('pipeline_check')}}"
+      hx-trigger="input changed target:[name=storage_path] delay:1s"
+      hx-target="#pipeline-check-result"
+      hx-on::before-send="document.getElementById('pipeline-check-result').replaceChildren()"
+      >
   <div class="mb-3">
     <label for="label" class="form-label">{{pgettext('form_label', 'Label')}}</label>
-    <input required="required" class="form-control" name="label" title="{{pgettext('tooltip', 'A custom display name for this pipeline')}}">
+    <input class="form-control" name="label" title="{{pgettext('tooltip', 'A custom display name for this pipeline')}}">
     <div class="alert alert-secondary">
       {{gettext('You and users will see this label.')}}
     </div>
@@ -9,6 +14,8 @@
   <div class="mb-3">
     <label for="url" class="form-label">{{pgettext('form_label', 'Storage directory path')}}</label>
     <input type="text" pattern="\S(?:.*\S)?" required="required" class="form-control" name="storage_path" value="{{default_storage_prefix}}{{current_timestamp}}" data-default-prefix="{{default_storage_prefix}}" title="{{pgettext('tooltip', 'Enter the directory path for data storage')}}"/>
+  </div>
+  <div class="mb-3" id="pipeline-check-result">
   </div>
   <div class="mb-3">
     <label for="language_model" class="form-label">{{pgettext('form_label', 'Language model')}}</label>
