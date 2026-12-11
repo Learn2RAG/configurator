@@ -27,6 +27,32 @@ def _format_hhmmss(total_seconds: float) -> str:
     return f"{hours:02d}:{minutes:02d}:{secs:02d}"
 
 
+def _to_valid_utf8(text: str) -> str:
+    """Replace characters that cannot be encoded as UTF-8 (lone surrogates) with '?'."""
+    return text.encode("utf-8", errors="replace").decode("utf-8")
+
+
+def sanitize_documents(docs: list[Document]) -> list[Document]:
+    """
+    Return copies of ``docs`` whose text and string metadata are valid UTF-8.
+
+    Loaders can produce strings with lone surrogates (e.g. half of an emoji in a
+    Markdown file). These break hashing, the embedding tokenizer and the JSON
+    payload sent to Qdrant, so they are replaced once here, before chunking.
+    """
+    sanitized = []
+    for doc in docs:
+        metadata = {
+            key: _to_valid_utf8(value) if isinstance(value, str) else value
+            for key, value in doc.metadata.items()
+        }
+        sanitized.append(doc.model_copy(update={
+            "page_content": _to_valid_utf8(doc.page_content),
+            "metadata": metadata,
+        }))
+    return sanitized
+
+
 def get_chunks_metadata(chunks: list[Document], item: str) -> Iterator[str]:
     missing = 0
     for chunk in chunks:
@@ -157,7 +183,7 @@ def ingest_batch(docs: list[Document], qdrant: Qdrant, user_config: dict[str, An
     text_splitter = RecursiveCharacterTextSplitter(
         chunk_size=opt_config["chunk_size"], chunk_overlap=opt_config["chunk_overlap"]
     )
-    chunks = text_splitter.split_documents(docs)
+    chunks = text_splitter.split_documents(sanitize_documents(docs))
     if progress is not None:
         progress.emit("Phase 3/4 Index", f"Chunking finished | chunks {len(chunks)}", processed=0, total=len(chunks))
 
@@ -175,11 +201,8 @@ def ingest_batch(docs: list[Document], qdrant: Qdrant, user_config: dict[str, An
 
         batch_chunks = chunks[batch_start:batch_start + ingestion_batch_size]
         batch_content = [chunk.page_content for chunk in batch_chunks]
-        # prevent Surrogate Halves errors through invalid UTF-8 characters in the text through replacing
-        batch_chunk_hash = [
-            hashlib.md5(chunk.page_content.encode("utf-8", errors="replace")).hexdigest()
-            for chunk in batch_chunks
-        ]
+        # page_content is valid UTF-8 here, see sanitize_documents()
+        batch_chunk_hash = [hashlib.md5(chunk.page_content.encode("utf-8")).hexdigest() for chunk in batch_chunks]
 
         embeddings = create_embeddings(
             batch_content,

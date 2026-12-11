@@ -1,3 +1,4 @@
+import json
 import unittest
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -47,6 +48,41 @@ class IngestBatchPayloadTestCase(unittest.TestCase):
                     {(p["loader_id"], p["source"], p["document_id"]) for p in payloads},
                     {("loader", "docs/guide.txt", expected_document_id)},
                 )
+
+
+class IngestBatchInvalidUtf8TestCase(unittest.TestCase):
+    """Text with lone surrogates (e.g. half an emoji from a .md file) must not fail ingestion."""
+
+    def test_lone_surrogates_are_replaced_before_embedding_and_upsert(self) -> None:
+        # "\ud83d" is the first half of an emoji without its second half: not encodable as UTF-8
+        document = Document(
+            page_content="# Notizen \ud83d\n\nEin Absatz mit kaputtem Zeichen \udc00 am Ende.",
+            metadata={"source": "docs/notes\ud83d.md", "loader_id": "loader", "content_hash": "hash",
+                      "title": "Notizen \ud83d"},
+        )
+        embedded_texts: list[str] = []
+
+        def strict_embeddings(texts: list[str], *args: Any) -> dict[str, Any]:
+            for text in texts:
+                text.encode("utf-8")  # raises like the real tokenizer if a surrogate is left
+            embedded_texts.extend(texts)
+            return {"dense_vecs": [np.zeros(3) for _ in texts]}
+
+        qdrant = MagicMock()
+        qdrant.get_client.return_value.scroll.return_value = ([], None)
+        with patch("learn2rag.pipeline.ingestion.create_embeddings", side_effect=strict_embeddings):
+            ingest_batch([document], qdrant, {"collection_name": "test_collection"}, OPT_CONFIG)
+
+        payloads = [call.kwargs["points"][0].payload
+                    for call in qdrant.get_client.return_value.upsert.call_args_list]
+        self.assertTrue(payloads)
+        for payload in payloads:
+            json.dumps(payload, ensure_ascii=False).encode("utf-8")  # what the Qdrant client must send
+        self.assertIn("Notizen ?", "".join(embedded_texts))
+        self.assertEqual({p["source"] for p in payloads}, {"docs/notes?.md"})
+        self.assertEqual({p["title"] for p in payloads}, {"Notizen ?"})
+        # the caller's document is left unchanged
+        self.assertIn("\ud83d", document.page_content)
 
 
 if __name__ == "__main__":
