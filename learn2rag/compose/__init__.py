@@ -7,7 +7,6 @@ import signal
 import sqlite3
 import ssl
 import subprocess
-import sys
 import urllib.request
 from typing import Any, Optional
 
@@ -54,10 +53,6 @@ CREATE TABLE IF NOT EXISTS services (
 ''', '''
 ALTER TABLE services ADD process_start TEXT;
 ''']
-
-# How far a process's start time may differ from the recorded one before the
-# pid counts as reused.
-CREATE_TIME_TOLERANCE = 1.0
 
 
 def kill_process(pid: int) -> None:
@@ -110,21 +105,16 @@ def process_start(pid: int) -> str | None:
     """A key that identifies the process `pid` among all processes that ever
     had this pid, or None if there is no such process.
 
-    It is the process's start time from psutil's create_time(), the same on
-    every operating system. On Linux that time is derived from the wall clock
-    and shifts when the system clock is set (NTP, manually), so start times
-    are compared with a tolerance (see same_process_start).
+    It is the start time from psutil's Process._get_ident(), which psutil
+    itself uses against pid reuse: since boot on Linux, NetBSD and macOS, so
+    it does not shift when the system clock is set, and create_time()
+    elsewhere.
     """
     try:
-        return f'time:{psutil.Process(pid).create_time()!r}'
+        _, start = psutil.Process(pid)._get_ident()  # type: ignore[attr-defined]
     except psutil.Error:
         return None
-
-
-def same_process_start(recorded: str, current: str) -> bool:
-    if recorded.startswith('time:') and current.startswith('time:'):
-        return abs(float(recorded[5:]) - float(current[5:])) <= CREATE_TIME_TOLERANCE
-    return recorded == current
+    return repr(start)
 
 
 def process_running(pid: int, start: str | None = None) -> bool:
@@ -148,8 +138,7 @@ def process_running(pid: int, start: str | None = None) -> bool:
     try:
         process = psutil.Process(pid)
         if start is not None:
-            current = process_start(pid)
-            if current is None or not same_process_start(start, current):
+            if process_start(pid) != start:
                 logger.debug('Pid %s was reused by another process, treating the recorded process as stopped', pid)
                 return False
         elif hasattr(os, 'getuid') and process.uids().real != os.getuid():
