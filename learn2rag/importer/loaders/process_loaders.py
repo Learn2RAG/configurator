@@ -6,18 +6,19 @@ This module processes configuration entries and delegates loading to specific lo
 
 Author: Kyrill Meyer
 Institution: IFDT
-Version: 0.0.11
+Version: 0.0.12
 Creation Date: June 10, 2025
-Last Modified: December 12, 2026
+Last Modified: December 11, 2026
 """
 
 import hashlib
 import logging
 import os
-from typing import Dict, List, Any, TYPE_CHECKING, Optional
+from typing import Dict, List, Any, TYPE_CHECKING, Optional, Set, Tuple
 if TYPE_CHECKING:
     from learn2rag.importer.utils.import_state import ImportState
     from learn2rag.importer.utils.progress import ImportProgress
+from learn2rag.importer.utils.import_state import RunStats
 from learn2rag.pipeline.ingestion import index
 from learn2rag.pipeline.store import get_documents, delete_documents, delete_collection, update_documents
 from ..config.config_constants import DEFAULT_FAILURE_THRESHOLD
@@ -39,6 +40,10 @@ from .mediawiki_loader import (
 #
 # initialize logger
 logger = logging.getLogger("Learn2RAGImporter")
+
+
+class _LoaderSkipped(Exception):
+    """Ends a loader run without store changes and without counting it as a failure."""
 
 
 def _purge_if_threshold_exceeded(
@@ -122,30 +127,73 @@ def _entry_source(entry: Dict[str, Any]) -> str:
     )
 
 
+def _index_full_import(
+    documents: List[Document],
+    loader_id: str,
+    user_config: Dict[str, Any],
+    opt_config: Dict[str, Any],
+    progress: Optional["ImportProgress"] = None,
+) -> Tuple[RunStats, int]:
+    """
+    Index the documents of one loader during a full import and count what changed.
+
+    A full import does not delete anything, so ``deleted`` is always 0 and sources
+    that are in the store but no longer at the source still count towards the
+    document total. ``index()`` skips chunks that already exist.
+    """
+    existing_map: Dict[str, str] = get_documents(loader_id, user_config, opt_config) if loader_id else {}
+
+    loaded_hash_by_source: Dict[str, str] = {}
+    for doc in documents:
+        loaded_hash_by_source.setdefault(str(doc.metadata.get("source", "")), doc.metadata.get("content_hash", ""))
+
+    added = sum(1 for source in loaded_hash_by_source if source not in existing_map)
+    changed = sum(
+        1 for source, content_hash in loaded_hash_by_source.items()
+        if source in existing_map and existing_map[source] != content_hash
+    )
+    unchanged = len(loaded_hash_by_source) - added - changed
+
+    if progress is not None:
+        progress.start_indexing(len(documents))
+    index(documents, user_config, opt_config, progress=progress)
+
+    document_count = len(set(existing_map) | set(loaded_hash_by_source))
+    return RunStats(added=added, changed=changed, unchanged=unchanged), document_count
+
+
 def process_configuration_entries(
     config_entries: List[Dict[str, Any]],
-    progress: Optional["ImportProgress"] = None,
+    user_config: Dict[str, Any],
+    opt_config: Dict[str, Any],
     import_state: Optional["ImportState"] = None,
-    user_config: Optional[Dict[str, Any]] = None,
-    opt_config: Optional[Dict[str, Any]] = None,
-) -> List[Document]:
+    progress: Optional["ImportProgress"] = None,
+    collect_documents: bool = False,
+) -> Tuple[List[Document], int]:
     """
-    Process configuration entries and load documents based on loader type.
+    Full import: load every configured source and index it, one loader at a time.
+
+    Each loader is loaded and then indexed before the next one starts, so its run
+    record in ``import_state`` (duration, counts, outcome) covers loading *and*
+    indexing, and a failing loader does not prevent the others from being indexed.
 
     Args:
         config_entries (list): List of configuration entries.
-        import_state (Optional[ImportState]): If given, loader failures increment
-                                              the per-loader consecutive-failure counter.
-        user_config (Optional[Dict[str, Any]]): Required together with opt_config to purge a
-                                                loader's documents from Qdrant once its
-                                                failure_threshold is reached.
-        opt_config (Optional[Dict[str, Any]]): See user_config.
+        user_config (Dict[str, Any]): User configuration dict (must contain ``collection_name``).
+        opt_config (Dict[str, Any]): Optimisation configuration dict.
+        import_state (Optional[ImportState]): If given, every loader run is recorded and
+                                              failures increment the consecutive-failure counter.
+        progress (Optional[ImportProgress]): Progress reporter.
+        collect_documents (bool): Return all loaded documents (e.g. for ``--save-documents``).
+                                  Off by default to avoid holding every source in memory.
 
     Returns:
-        list: List of loaded documents.
+        Tuple[List[Document], int]: The loaded documents (empty unless ``collect_documents``)
+                                    and the total number of documents loaded.
     """
 
-    all_documents = []
+    all_documents: List[Document] = []
+    total_loaded = 0
 
     for entry_idx, entry in enumerate(config_entries, start=1):
         loader_type = entry.get("loader_type")
@@ -154,27 +202,31 @@ def process_configuration_entries(
             logger.error(f"Invalid configuration entry: {entry}")
             continue
 
+        loader_id = entry.get("loader_id") or ""
+        track_state = import_state is not None and bool(loader_id)
         try:
             logger.info(f"Processing entry: {entry}, please wait...")
-            loader_id = entry.get("loader_id") or ""
             if progress is not None:
                 progress.start_loader(entry_idx, loader_type, _entry_source(entry))
             if not loader_id:
                 logger.warning(f"No loader_id specified for entry: {entry}.\nIt is recommended to set a unique loader_id for each loader.")
+            if track_state:
+                assert import_state is not None
+                import_state.begin_run(loader_id, "full")
             if loader_type == "DirectoryLoader":
                 path = entry.get("path")
                 recursive = entry.get("recursive", False)
                 silent_errors = entry.get("silent_errors", True)
                 if not path:
                     logger.error("Missing 'path' for 'DirectoryLoader' in configuration entry.")
-                    continue
+                    raise _LoaderSkipped("DirectoryLoader: missing 'path'")
                 documents = load_from_directory(path, recursive=recursive, silent_errors=silent_errors, loader_id=loader_id, progress=progress)
                 logger.info(f"Loaded {len(documents)} documents from {path} using {loader_type} for configuration entry with loader_id: {loader_id}.")
             elif loader_type == "CSVLoader":
                 path = entry.get("path")
                 if not path:
                     logger.error("Missing 'path' for 'CSVLoader' in configuration entry.")
-                    continue
+                    raise _LoaderSkipped("CSVLoader: missing 'path'")
                 documents = load_from_csv(path)
                 # CSVLoader does not set loader_id, source or content_hash — populate them here
                 for doc in documents:
@@ -187,7 +239,7 @@ def process_configuration_entries(
                 depth = entry.get("depth", 0)
                 if not url or not isinstance(depth, int) or depth < -1:
                     logger.error(f"Invalid configuration for HTMLLoader: {entry}")
-                    continue
+                    raise _LoaderSkipped("HTMLLoader: invalid configuration")
                 documents = load_html_content(url, depth=depth, loader_id=loader_id, progress=progress)
                 logger.info(f"Loaded {len(documents)} documents from {url} using {loader_type}.")
             elif loader_type == "SharepointLoader":
@@ -215,7 +267,7 @@ def process_configuration_entries(
                 if not client_id or not client_secret or not tenant_id or not document_library_id:
                     logger.error(
                         f"Invalid configuration for SharepointLoader: Missing required parameters. Entry: {entry}")
-                    continue
+                    raise _LoaderSkipped("SharepointLoader: missing required parameters")
 
                 documents = load_from_sharepoint(
                     client_id=client_id,
@@ -239,7 +291,7 @@ def process_configuration_entries(
                 content_types = entry.get("content_types", [])
                 if not base_url or not content_types:
                     logger.error(f"Invalid configuration for DrupalLoader: Missing 'base_url' or 'content_types'. Entry: {entry}")
-                    continue
+                    raise _LoaderSkipped("DrupalLoader: missing 'base_url' or 'content_types'")
                 auth_type = str(entry.get("auth_type", "none"))
                 username = str(entry.get("username", ""))
                 password = str(entry.get("password", ""))
@@ -279,7 +331,7 @@ def process_configuration_entries(
 
                 if not base_url:
                     logger.error(f"Invalid configuration for JiraLoader: Missing 'base_url'. Entry: {entry}")
-                    continue
+                    raise _LoaderSkipped("JiraLoader: missing 'base_url'")
 
                 documents = load_from_jira(
                     base_url=base_url,
@@ -294,6 +346,7 @@ def process_configuration_entries(
                     page_size=page_size,
                     include_comments=bool(include_comments),
                     max_issues=max_issues,
+                    progress=progress,
                 )
                 logger.info(f"Loaded {len(documents)} documents from Jira ({base_url}) using {loader_type}.")
             elif loader_type == "MediaWikiLoader":
@@ -307,7 +360,7 @@ def process_configuration_entries(
 
                 if not base_url:
                     logger.error(f"Invalid configuration for MediaWikiLoader: Missing 'base_url'. Entry: {entry}")
-                    continue
+                    raise _LoaderSkipped("MediaWikiLoader: missing 'base_url'")
 
                 documents = load_from_mediawiki(
                     base_url=base_url,
@@ -323,21 +376,125 @@ def process_configuration_entries(
                 logger.info(f"Loaded {len(documents)} documents from MediaWiki ({base_url}) using {loader_type}.")
             else:
                 logger.error(f"Unknown loader type: {loader_type}")
-                continue
+                raise _LoaderSkipped(f"unknown loader_type '{loader_type}'")
             for doc in documents:
                 doc.metadata["loader_id"] = loader_id
-            all_documents.extend(documents)
             if progress is not None:
                 progress.finish_loader(len(documents))
+
+            # Index this loader's documents before moving on to the next loader
+            stats, document_count = _index_full_import(documents, loader_id, user_config, opt_config, progress=progress)
+            total_loaded += len(documents)
+            if collect_documents:
+                all_documents.extend(documents)
+            if track_state:
+                assert import_state is not None
+                import_state.finish_run(loader_id, stats, document_count)
+
+        except _LoaderSkipped as skipped:
+            logger.warning(f"Loader '{loader_id}' skipped: {skipped}")
+            if track_state:
+                assert import_state is not None
+                import_state.skip_run(loader_id, str(skipped))
+
         except Exception as e:
             logger.error(f"Error processing entry {entry}: {e}")
             if progress is not None:
                 progress.record_loader_failure(loader_id, str(e))
-            if import_state is not None and loader_id:
-                import_state.record_failure(loader_id)
+            if track_state:
+                assert import_state is not None
+                import_state.fail_run(loader_id, f"{type(e).__name__}: {e}")
                 _purge_if_threshold_exceeded(loader_id, entry, import_state, user_config, opt_config, progress=progress, error=e)
 
-    return all_documents
+    return all_documents, total_loaded
+
+
+def _sources_of(docs: List[Document]) -> Set[str]:
+    """Return the distinct document sources of a list of (possibly chunked) Documents."""
+    return {str(doc.metadata.get("source", "")) for doc in docs}
+
+
+def _index_initial(
+    docs: List[Document],
+    user_config: Dict[str, Any],
+    opt_config: Dict[str, Any],
+    progress: Optional["ImportProgress"] = None,
+) -> Tuple[RunStats, int]:
+    """Index all documents of a loader that has nothing in the store yet."""
+    if progress is not None:
+        progress.start_indexing(len(docs))
+    index(docs, user_config, opt_config, progress=progress)
+    source_count = len(_sources_of(docs))
+    return RunStats(added=source_count), source_count
+
+
+def _apply_full_load(
+    all_docs: List[Document],
+    existing_map: Dict[str, str],
+    is_initial: bool,
+    loader_id: str,
+    user_config: Dict[str, Any],
+    opt_config: Dict[str, Any],
+    progress: Optional["ImportProgress"] = None,
+) -> Tuple[RunStats, int]:
+    """Apply a complete load of a source: index everything on the first run, else hash-compare."""
+    if is_initial:
+        return _index_initial(all_docs, user_config, opt_config, progress=progress)
+    stats = _delta_by_source(all_docs, existing_map, loader_id, user_config, opt_config, progress=progress)
+    # After a hash comparison the store holds exactly the freshly loaded sources
+    return stats, stats.added + stats.changed + stats.unchanged
+
+
+def _apply_two_pass_delta(
+    label: str,
+    loader_id: str,
+    existing_map: Dict[str, str],
+    current_ids: Set[str],
+    changed_docs: List[Document],
+    user_config: Dict[str, Any],
+    opt_config: Dict[str, Any],
+    progress: Optional["ImportProgress"] = None,
+) -> Tuple[RunStats, int]:
+    """
+    Apply the result of a 2-pass delta (intelligent loaders) to the store.
+
+    Args:
+        label (str): Loader name for log messages (e.g. ``"Drupal"``).
+        existing_map (Dict[str, str]): ``{source: content_hash}`` currently in the store.
+        current_ids (Set[str]): All source IDs currently present at the source (pass 1).
+        changed_docs (List[Document]): Documents changed since the last import (pass 2).
+
+    Returns:
+        Tuple[RunStats, int]: Run statistics and the number of documents in the store afterwards.
+    """
+    deleted_paths = [p for p in existing_map if p not in current_ids]
+    if deleted_paths:
+        logger.info(f"{label} '{loader_id}': deleting {len(deleted_paths)} removed documents")
+        delete_documents(loader_id, deleted_paths, user_config, opt_config)
+
+    sources_to_delete = [doc.metadata.get("source", "") for doc in changed_docs]
+    if sources_to_delete:
+        delete_documents(loader_id, sources_to_delete, user_config, opt_config)
+    if progress is not None:
+        progress.start_indexing(len(changed_docs))
+    index(changed_docs, user_config, opt_config, progress=progress)
+
+    changed_sources = _sources_of(changed_docs)
+    added = sum(1 for source in changed_sources if source not in existing_map)
+    changed = len(changed_sources) - added
+    unchanged = max(0, len(existing_map) - len(deleted_paths) - changed)
+    stats = RunStats(added=added, changed=changed, deleted=len(deleted_paths), unchanged=unchanged)
+
+    logger.info(
+        f"{label} '{loader_id}': {stats.deleted} deleted, {stats.added} added, "
+        f"{stats.changed} changed, {stats.unchanged} unchanged"
+    )
+    if progress is not None:
+        progress.emit(
+            "Phase 2/4 Load",
+            f"Delta applied | added {stats.added} | changed {stats.changed} | deleted {stats.deleted}",
+        )
+    return stats, stats.added + stats.changed + stats.unchanged
 
 
 def process_delta_imports(
@@ -352,14 +509,15 @@ def process_delta_imports(
 
     Dispatches between two strategies:
 
-    - **Intelligent loaders** (DrupalLoader, SharepointLoader): 2-pass approach —
+    - **Intelligent loaders** (Drupal, SharePoint, Jira, MediaWiki): 2-pass approach —
       fetch all current document IDs to detect deletions, then load only changed
       documents using a server-side timestamp filter.
     - **Normal loaders** (DirectoryLoader, HTMLLoader, CSVLoader): full load followed
       by content-hash comparison to detect additions, changes, and deletions.
 
-    The import timestamp is only persisted on successful completion, so a failed run
-    will be retried in full on the next call.
+    Every loader run is recorded in ``import_state``: start, duration, outcome and the
+    number of added/changed/deleted/unchanged documents. The delta watermark is only
+    advanced on success, so a failed run will be retried in full on the next call.
 
     Args:
         config_entries (List[Dict[str, Any]]): Loader configuration entries from the
@@ -367,10 +525,8 @@ def process_delta_imports(
         user_config (Dict[str, Any]): User configuration dict (must contain
                                       ``collection_name``).
         opt_config (Dict[str, Any]): Optimisation configuration dict.
-        import_state (ImportState): ImportState instance for timestamp management.
+        import_state (ImportState): ImportState instance for run bookkeeping.
     """
-    from datetime import datetime, timezone
-
     for entry_idx, entry in enumerate(config_entries, start=1):
         if stop_loading:
             logger.info("Delta import stopped by user.")
@@ -383,17 +539,21 @@ def process_delta_imports(
             logger.error(f"process_delta_imports: entry missing loader_type or loader_id: {entry}")
             continue
 
+        stats = RunStats()
+        document_count: Optional[int] = None
         try:
             loaded_document_count = 0
             if progress is not None:
                 progress.start_loader(entry_idx, loader_type, _entry_source(entry))
             last_import_time = import_state.get_last_import_time(loader_id)
-            import_start = datetime.now(timezone.utc)
-            import_state.record_import_start(loader_id, import_start)
+            import_state.begin_run(loader_id, "delta")
 
             # Retrieve existing Qdrant documents for this loader as {source: content_hash} map
             existing_map: Dict[str, str] = get_documents(loader_id, user_config, opt_config)
             is_initial = len(existing_map) == 0
+            if is_initial:
+                import_state.set_run_mode(loader_id, "initial")
+            full_load = is_initial or last_import_time is None
 
             logger.info(
                 f"Delta import '{loader_id}': is_initial={is_initial}, "
@@ -401,250 +561,153 @@ def process_delta_imports(
             )
 
             # ----------------------------------------------------------------
-            # INTELLIGENT LOADERS: Drupal / SharePoint
+            # INTELLIGENT LOADERS: Drupal / SharePoint / Jira / MediaWiki
             # 2-pass: (1) fetch all current IDs → detect deletions,
             #          (2) load only changed documents via timestamp filter
+            # Without a prior timestamp: full load + hash comparison.
             # ----------------------------------------------------------------
             if loader_type == "DrupalLoader":
                 base_url = entry.get("base_url")
                 if not base_url:
-                    logger.error(f"DrupalLoader '{loader_id}': missing 'base_url'")
-                    continue
+                    raise _LoaderSkipped("DrupalLoader: missing 'base_url'")
                 base_url = str(base_url)
-                content_types = entry.get("content_types", [])
-                auth_type = str(entry.get("auth_type", "none"))
-                username = str(entry.get("username", ""))
-                password = str(entry.get("password", ""))
-                token = str(entry.get("token", ""))
+                drupal_args: Dict[str, Any] = dict(
+                    base_url=base_url,
+                    content_types=entry.get("content_types", []),
+                    auth_type=str(entry.get("auth_type", "none")),
+                    username=str(entry.get("username", "")),
+                    password=str(entry.get("password", "")),
+                    token=str(entry.get("token", "")),
+                    page_size=int(entry.get("page_size", 50)),
+                    language=str(entry.get("language", "")),
+                    entry_config=entry,
+                )
                 text_fields = entry.get("text_fields")
-                page_size = int(entry.get("page_size", 50))
-                language = str(entry.get("language", ""))
 
-                if is_initial or last_import_time is None:
-                    # No prior state: fall back to full load + hash comparison
+                if full_load:
                     logger.info(f"Drupal '{loader_id}': full load (initial={is_initial})")
                     all_docs = load_from_drupal(
-                        base_url=base_url, content_types=content_types, loader_id=loader_id,
-                        auth_type=auth_type, username=username, password=password, token=token,
-                        text_fields=text_fields, page_size=page_size, language=language, progress=progress,entry_config=entry,
+                        loader_id=loader_id, text_fields=text_fields, progress=progress, **drupal_args,
                     )
                     loaded_document_count = len(all_docs)
-                    if is_initial:
-                        if progress is not None:
-                            progress.start_indexing(len(all_docs))
-                        index(all_docs, user_config, opt_config, progress=progress)
-                    else:
-                        # Hash comparison: replace changed, remove deleted
-                        _delta_by_source(all_docs, existing_map, loader_id, user_config, opt_config, progress=progress)
+                    stats, document_count = _apply_full_load(
+                        all_docs, existing_map, is_initial, loader_id, user_config, opt_config, progress=progress,
+                    )
                 else:
-                    # 2-pass delta
+                    assert last_import_time is not None
                     logger.info(f"Drupal '{loader_id}': 2-pass delta since {last_import_time.isoformat()}")
-                    # Pass 1: fetch all current IDs to detect deleted documents
-                    current_ids = set(get_all_drupal_document_ids(
-                        base_url=base_url, content_types=content_types,
-                        auth_type=auth_type, username=username, password=password, token=token,
-                        page_size=page_size, language=language,entry_config=entry,
-                    ))
-                    deleted_paths = [p for p in existing_map if p not in current_ids]
-                    if deleted_paths:
-                        logger.info(f"Drupal '{loader_id}': deleting {len(deleted_paths)} removed documents")
-                        delete_documents(loader_id, deleted_paths, user_config, opt_config)
-
-                    # Pass 2: load and index changed documents
+                    current_ids = set(get_all_drupal_document_ids(**drupal_args))
                     changed_docs = load_from_drupal(
-                        base_url=base_url, content_types=content_types, loader_id=loader_id,
-                        auth_type=auth_type, username=username, password=password, token=token,
-                        text_fields=text_fields, page_size=page_size, language=language,
-                        since=last_import_time, progress=progress,entry_config=entry,
+                        loader_id=loader_id, text_fields=text_fields, since=last_import_time,
+                        progress=progress, **drupal_args,
                     )
                     loaded_document_count = len(changed_docs)
-                    sources_to_delete = [doc.metadata.get("source", "") for doc in changed_docs]
-                    if sources_to_delete:
-                        delete_documents(loader_id, sources_to_delete, user_config, opt_config)
-                    if progress is not None:
-                        progress.start_indexing(len(changed_docs))
-                    index(changed_docs, user_config, opt_config, progress=progress)
-                    logger.info(f"Drupal '{loader_id}': {len(deleted_paths)} deleted, {len(changed_docs)} updated")
-                    if progress is not None:
-                        progress.emit("Phase 2/4 Load", f"Delta applied | deleted {len(deleted_paths)} | updated {len(changed_docs)}")
+                    stats, document_count = _apply_two_pass_delta(
+                        "Drupal", loader_id, existing_map, current_ids, changed_docs,
+                        user_config, opt_config, progress=progress,
+                    )
 
             elif loader_type == "SharepointLoader":
-                client_id = entry.get("client_id", "")
-                client_secret = entry.get("client_secret", "")
-                document_library_id = entry.get("document_library_id", "")
-                folder_path = entry.get("folder_path")
-                folder_id = entry.get("folder_id")
-                recursive = entry.get("recursive", False)
-                auth_with_token = entry.get("auth_with_token", True)
-                reset_token = entry.get("reset_token", False)
-                tenant_id = entry.get("tenant_id", "common")
-                site_id = entry.get("site_id")
+                sharepoint_args: Dict[str, Any] = dict(
+                    client_id=entry.get("client_id", ""),
+                    client_secret=entry.get("client_secret", ""),
+                    document_library_id=entry.get("document_library_id", ""),
+                    folder_path=entry.get("folder_path"),
+                    folder_id=entry.get("folder_id"),
+                    recursive=entry.get("recursive", False),
+                    auth_with_token=entry.get("auth_with_token", True),
+                    reset_token=entry.get("reset_token", False),
+                    tenant_id=entry.get("tenant_id", "common"),
+                    site_id=entry.get("site_id"),
+                )
 
-                if is_initial or last_import_time is None:
+                if full_load:
                     logger.info(f"SharePoint '{loader_id}': full load (initial={is_initial})")
-                    all_docs = load_from_sharepoint(
-                        client_id=client_id, client_secret=client_secret,
-                        document_library_id=document_library_id, folder_path=folder_path,
-                        folder_id=folder_id, recursive=recursive, auth_with_token=auth_with_token,
-                        reset_token=reset_token, tenant_id=tenant_id, site_id=site_id,
-                        loader_id=loader_id, progress=progress,
-                    )
+                    all_docs = load_from_sharepoint(loader_id=loader_id, progress=progress, **sharepoint_args)
                     loaded_document_count = len(all_docs)
-                    if is_initial:
-                        if progress is not None:
-                            progress.start_indexing(len(all_docs))
-                        index(all_docs, user_config, opt_config, progress=progress)
-                    else:
-                        _delta_by_source(all_docs, existing_map, loader_id, user_config, opt_config, progress=progress)
+                    stats, document_count = _apply_full_load(
+                        all_docs, existing_map, is_initial, loader_id, user_config, opt_config, progress=progress,
+                    )
                 else:
+                    assert last_import_time is not None
                     logger.info(f"SharePoint '{loader_id}': 2-pass delta since {last_import_time.isoformat()}")
-                    # Pass 1: fetch all current URLs to detect deleted documents
-                    current_ids = set(get_all_sharepoint_document_ids(
-                        client_id=client_id, client_secret=client_secret,
-                        document_library_id=document_library_id, folder_path=folder_path,
-                        folder_id=folder_id, recursive=recursive, auth_with_token=auth_with_token,
-                        reset_token=reset_token, tenant_id=tenant_id, site_id=site_id,
-                    ))
-                    deleted_paths = [p for p in existing_map if p not in current_ids]
-                    if deleted_paths:
-                        logger.info(f"SharePoint '{loader_id}': deleting {len(deleted_paths)} removed documents")
-                        delete_documents(loader_id, deleted_paths, user_config, opt_config)
-
-                    # Pass 2: load and index changed documents
+                    current_ids = set(get_all_sharepoint_document_ids(**sharepoint_args))
                     changed_docs = load_from_sharepoint(
-                        client_id=client_id, client_secret=client_secret,
-                        document_library_id=document_library_id, folder_path=folder_path,
-                        folder_id=folder_id, recursive=recursive, auth_with_token=auth_with_token,
-                        reset_token=reset_token, tenant_id=tenant_id, site_id=site_id,
-                        loader_id=loader_id, since=last_import_time, progress=progress,
+                        loader_id=loader_id, since=last_import_time, progress=progress, **sharepoint_args,
                     )
                     loaded_document_count = len(changed_docs)
-                    sources_to_delete = [doc.metadata.get("source", "") for doc in changed_docs]
-                    if sources_to_delete:
-                        delete_documents(loader_id, sources_to_delete, user_config, opt_config)
-                    if progress is not None:
-                        progress.start_indexing(len(changed_docs))
-                    index(changed_docs, user_config, opt_config, progress=progress)
-                    logger.info(f"SharePoint '{loader_id}': {len(deleted_paths)} deleted, {len(changed_docs)} updated")
-                    if progress is not None:
-                        progress.emit("Phase 2/4 Load", f"Delta applied | deleted {len(deleted_paths)} | updated {len(changed_docs)}")
+                    stats, document_count = _apply_two_pass_delta(
+                        "SharePoint", loader_id, existing_map, current_ids, changed_docs,
+                        user_config, opt_config, progress=progress,
+                    )
 
             elif loader_type == "JiraLoader":
-                base_url = str(entry.get("base_url", ""))
-                auth_type = str(entry.get("auth_type", "basic"))
-                username = str(entry.get("username", "") or os.environ.get("JIRA_USERNAME", ""))
-                password = str(entry.get("password", "") or os.environ.get("JIRA_API_TOKEN", ""))
-                token = str(entry.get("token", ""))
-                jql = str(entry.get("jql", ""))
-                projects = entry.get("projects", [])
-                issue_types = entry.get("issue_types", [])
-                page_size = int(entry.get("page_size", 50))
                 include_comments = entry.get("include_comments", False)
                 if isinstance(include_comments, str):
                     include_comments = include_comments.lower() == "true"
+                projects = entry.get("projects", [])
+                issue_types = entry.get("issue_types", [])
+                jira_args: Dict[str, Any] = dict(
+                    base_url=str(entry.get("base_url", "")),
+                    auth_type=str(entry.get("auth_type", "basic")),
+                    username=str(entry.get("username", "") or os.environ.get("JIRA_USERNAME", "")),
+                    password=str(entry.get("password", "") or os.environ.get("JIRA_API_TOKEN", "")),
+                    token=str(entry.get("token", "")),
+                    jql=str(entry.get("jql", "")),
+                    projects=list(projects) if isinstance(projects, list) else [],
+                    issue_types=list(issue_types) if isinstance(issue_types, list) else [],
+                    page_size=int(entry.get("page_size", 50)),
+                )
+                jira_load_args: Dict[str, Any] = dict(
+                    loader_id=loader_id,
+                    include_comments=bool(include_comments),
+                    max_issues=int(entry.get("max_issues", 0)),
+                    progress=progress,
+                )
 
-                safe_projects = list(projects) if isinstance(projects, list) else []
-                safe_issue_types = list(issue_types) if isinstance(issue_types, list) else []
-
-                if is_initial or last_import_time is None:
+                if full_load:
                     logger.info(f"Jira '{loader_id}': full load (initial={is_initial})")
-                    all_docs = load_from_jira(
-                        base_url=base_url,
-                        loader_id=loader_id,
-                        auth_type=auth_type,
-                        username=username,
-                        password=password,
-                        token=token,
-                        jql=jql,
-                        projects=safe_projects,
-                        issue_types=safe_issue_types,
-                        page_size=page_size,
-                        include_comments=bool(include_comments),
+                    all_docs = load_from_jira(**jira_args, **jira_load_args)
+                    loaded_document_count = len(all_docs)
+                    stats, document_count = _apply_full_load(
+                        all_docs, existing_map, is_initial, loader_id, user_config, opt_config, progress=progress,
                     )
-                    if is_initial:
-                        index(all_docs, user_config, opt_config)
-                    else:
-                        _delta_by_source(all_docs, existing_map, loader_id, user_config, opt_config)
                 else:
+                    assert last_import_time is not None
                     logger.info(f"Jira '{loader_id}': 2-pass delta since {last_import_time.isoformat()}")
-                    current_ids = set(get_all_jira_document_ids(
-                        base_url=base_url,
-                        auth_type=auth_type,
-                        username=username,
-                        password=password,
-                        token=token,
-                        jql=jql,
-                        projects=safe_projects,
-                        issue_types=safe_issue_types,
-                        page_size=page_size,
-                    ))
-                    deleted_paths = [p for p in existing_map if p not in current_ids]
-                    if deleted_paths:
-                        logger.info(f"Jira '{loader_id}': deleting {len(deleted_paths)} removed documents")
-                        delete_documents(loader_id, deleted_paths, user_config, opt_config)
-
-                    changed_docs = load_from_jira(
-                        base_url=base_url,
-                        loader_id=loader_id,
-                        auth_type=auth_type,
-                        username=username,
-                        password=password,
-                        token=token,
-                        jql=jql,
-                        projects=safe_projects,
-                        issue_types=safe_issue_types,
-                        page_size=page_size,
-                        include_comments=bool(include_comments),
-                        since=last_import_time,
+                    current_ids = set(get_all_jira_document_ids(**jira_args))
+                    changed_docs = load_from_jira(**jira_args, **jira_load_args, since=last_import_time)
+                    loaded_document_count = len(changed_docs)
+                    stats, document_count = _apply_two_pass_delta(
+                        "Jira", loader_id, existing_map, current_ids, changed_docs,
+                        user_config, opt_config, progress=progress,
                     )
-                    sources_to_delete = [doc.metadata.get("source", "") for doc in changed_docs]
-                    if sources_to_delete:
-                        delete_documents(loader_id, sources_to_delete, user_config, opt_config)
-                    index(changed_docs, user_config, opt_config)
-                    logger.info(f"Jira '{loader_id}': {len(deleted_paths)} deleted, {len(changed_docs)} updated")
 
             elif loader_type == "MediaWikiLoader":
                 base_url = str(entry.get("base_url", ""))
-                auth_type = str(entry.get("auth_type", "none"))
-                username = str(entry.get("username", ""))
-                password = str(entry.get("password", ""))
-                token = str(entry.get("token", ""))
                 namespaces = entry.get("namespaces", [0])
-                page_size = int(entry.get("page_size", 100))
-                safe_namespaces = list(namespaces) if isinstance(namespaces, list) else [0]
+                mediawiki_args: Dict[str, Any] = dict(
+                    base_url=base_url,
+                    auth_type=str(entry.get("auth_type", "none")),
+                    username=str(entry.get("username", "")),
+                    password=str(entry.get("password", "")),
+                    token=str(entry.get("token", "")),
+                    namespaces=list(namespaces) if isinstance(namespaces, list) else [0],
+                    page_size=int(entry.get("page_size", 100)),
+                )
 
-                if is_initial or last_import_time is None:
+                if full_load:
                     logger.info(f"MediaWiki '{loader_id}': full load (initial={is_initial})")
-                    all_docs = load_from_mediawiki(
-                        base_url=base_url,
-                        loader_id=loader_id,
-                        auth_type=auth_type,
-                        username=username,
-                        password=password,
-                        token=token,
-                        namespaces=safe_namespaces,
-                        page_size=page_size,
-                        progress=progress,
-                    )
+                    all_docs = load_from_mediawiki(loader_id=loader_id, progress=progress, **mediawiki_args)
                     loaded_document_count = len(all_docs)
-                    if is_initial:
-                        if progress is not None:
-                            progress.start_indexing(len(all_docs))
-                        index(all_docs, user_config, opt_config, progress=progress)
-                    else:
-                        _delta_by_source(all_docs, existing_map, loader_id, user_config, opt_config, progress=progress)
+                    stats, document_count = _apply_full_load(
+                        all_docs, existing_map, is_initial, loader_id, user_config, opt_config, progress=progress,
+                    )
                 else:
+                    assert last_import_time is not None
                     logger.info(f"MediaWiki '{loader_id}': 2-pass delta since {last_import_time.isoformat()}")
                     try:
-                        current_ids = set(get_all_mediawiki_document_ids(
-                            base_url=base_url,
-                            auth_type=auth_type,
-                            username=username,
-                            password=password,
-                            token=token,
-                            namespaces=safe_namespaces,
-                            page_size=page_size,
-                        ))
+                        current_ids = set(get_all_mediawiki_document_ids(**mediawiki_args))
 
                         # Fail-safe: avoid mass deletions if source snapshot is unexpectedly empty.
                         if existing_map and not current_ids:
@@ -660,19 +723,10 @@ def process_delta_imports(
                                     "MediaWiki source unavailable or inconsistent; delta skipped to protect index",
                                     source=base_url,
                                 )
-                            continue
+                            raise _LoaderSkipped("MediaWiki ID snapshot is empty; delta skipped to protect index")
 
                         changed_docs = load_from_mediawiki(
-                            base_url=base_url,
-                            loader_id=loader_id,
-                            auth_type=auth_type,
-                            username=username,
-                            password=password,
-                            token=token,
-                            namespaces=safe_namespaces,
-                            page_size=page_size,
-                            since=last_import_time,
-                            progress=progress,
+                            loader_id=loader_id, since=last_import_time, progress=progress, **mediawiki_args,
                         )
                     except MediaWikiSourceUnavailable as exc:
                         logger.error(
@@ -686,26 +740,13 @@ def process_delta_imports(
                                 "MediaWiki source unavailable; no index changes applied",
                                 source=base_url,
                             )
-                        continue
+                        raise _LoaderSkipped(f"MediaWiki source unavailable: {exc}") from exc
 
                     loaded_document_count = len(changed_docs)
-                    deleted_paths = [p for p in existing_map if p not in current_ids]
-                    if deleted_paths:
-                        logger.info(f"MediaWiki '{loader_id}': deleting {len(deleted_paths)} removed documents")
-                        delete_documents(loader_id, deleted_paths, user_config, opt_config)
-
-                    sources_to_delete = [doc.metadata.get("source", "") for doc in changed_docs]
-                    if sources_to_delete:
-                        delete_documents(loader_id, sources_to_delete, user_config, opt_config)
-                    if progress is not None:
-                        progress.start_indexing(len(changed_docs))
-                    index(changed_docs, user_config, opt_config, progress=progress)
-                    logger.info(f"MediaWiki '{loader_id}': {len(deleted_paths)} deleted, {len(changed_docs)} updated")
-                    if progress is not None:
-                        progress.emit(
-                            "Phase 2/4 Load",
-                            f"Delta applied | deleted {len(deleted_paths)} | updated {len(changed_docs)}",
-                        )
+                    stats, document_count = _apply_two_pass_delta(
+                        "MediaWiki", loader_id, existing_map, current_ids, changed_docs,
+                        user_config, opt_config, progress=progress,
+                    )
 
             # ----------------------------------------------------------------
             # NORMAL LOADERS: Directory / HTML / CSV — hash comparison
@@ -713,8 +754,7 @@ def process_delta_imports(
             elif loader_type == "DirectoryLoader":
                 path = entry.get("path")
                 if not path:
-                    logger.error(f"DirectoryLoader '{loader_id}': missing 'path'")
-                    continue
+                    raise _LoaderSkipped("DirectoryLoader: missing 'path'")
                 all_docs = load_from_directory(
                     path,
                     recursive=entry.get("recursive", False),
@@ -723,60 +763,52 @@ def process_delta_imports(
                     progress=progress,
                 )
                 loaded_document_count = len(all_docs)
-                if is_initial:
-                    if progress is not None:
-                        progress.start_indexing(len(all_docs))
-                    index(all_docs, user_config, opt_config, progress=progress)
-                else:
-                    _delta_by_source(all_docs, existing_map, loader_id, user_config, opt_config, progress=progress)
+                stats, document_count = _apply_full_load(
+                    all_docs, existing_map, is_initial, loader_id, user_config, opt_config, progress=progress,
+                )
 
             elif loader_type == "HTMLLoader":
                 url = entry.get("url")
                 depth = entry.get("depth", 0)
                 if not url:
-                    logger.error(f"HTMLLoader '{loader_id}': missing 'url'")
-                    continue
+                    raise _LoaderSkipped("HTMLLoader: missing 'url'")
                 all_docs = load_html_content(url, depth=depth, loader_id=loader_id, progress=progress)
                 loaded_document_count = len(all_docs)
-                if is_initial:
-                    if progress is not None:
-                        progress.start_indexing(len(all_docs))
-                    index(all_docs, user_config, opt_config, progress=progress)
-                else:
-                    _delta_by_source(all_docs, existing_map, loader_id, user_config, opt_config, progress=progress)
+                stats, document_count = _apply_full_load(
+                    all_docs, existing_map, is_initial, loader_id, user_config, opt_config, progress=progress,
+                )
 
             elif loader_type == "CSVLoader":
                 path = entry.get("path")
                 if not path:
-                    logger.error(f"CSVLoader '{loader_id}': missing 'path'")
-                    continue
+                    raise _LoaderSkipped("CSVLoader: missing 'path'")
                 all_docs = load_from_csv(path)
                 for doc in all_docs:
                     doc.metadata["loader_id"] = loader_id
                     doc.metadata["source"] = path
                     doc.metadata["content_hash"] = hashlib.sha256(doc.page_content.encode("utf-8")).hexdigest()
                 loaded_document_count = len(all_docs)
-                if is_initial:
-                    if progress is not None:
-                        progress.start_indexing(len(all_docs))
-                    index(all_docs, user_config, opt_config, progress=progress)
-                else:
-                    _delta_by_source(all_docs, existing_map, loader_id, user_config, opt_config, progress=progress)
+                stats, document_count = _apply_full_load(
+                    all_docs, existing_map, is_initial, loader_id, user_config, opt_config, progress=progress,
+                )
 
             else:
-                logger.error(f"process_delta_imports: unknown loader_type '{loader_type}' for loader_id '{loader_id}'")
-                continue
+                raise _LoaderSkipped(f"unknown loader_type '{loader_type}'")
 
-            import_state.save_success(loader_id)
+            import_state.finish_run(loader_id, stats, document_count)
             logger.info(f"Delta import '{loader_id}': completed successfully.")
             if progress is not None:
                 progress.finish_loader(loaded_document_count)
+
+        except _LoaderSkipped as skipped:
+            logger.warning(f"process_delta_imports: loader '{loader_id}' skipped: {skipped}")
+            import_state.skip_run(loader_id, str(skipped))
 
         except Exception as e:
             logger.error(f"process_delta_imports: error processing loader '{loader_id}': {e}", exc_info=True)
             if progress is not None:
                 progress.record_loader_failure(loader_id, str(e))
-            import_state.record_failure(loader_id)
+            import_state.fail_run(loader_id, f"{type(e).__name__}: {e}")
             _purge_if_threshold_exceeded(loader_id, entry, import_state, user_config, opt_config, progress=progress, error=e)
 
 
@@ -787,7 +819,7 @@ def _delta_by_source(
     user_config: Dict[str, Any],
     opt_config: Dict[str, Any],
     progress: Optional["ImportProgress"] = None,
-) -> None:
+) -> RunStats:
     """
     Hash-based delta import for normal loaders (DirectoryLoader, HTMLLoader, CSVLoader).
 
@@ -807,6 +839,9 @@ def _delta_by_source(
         user_config (Dict[str, Any]): User configuration dict (must contain
                                       ``collection_name``).
         opt_config (Dict[str, Any]): Optimisation configuration dict.
+
+    Returns:
+        RunStats: Number of added, changed, deleted and unchanged sources.
     """
     # Group freshly loaded documents by source (1 source = 1 Document after loader merging)
     new_docs_by_source: Dict[str, List[Document]] = {}
@@ -829,22 +864,34 @@ def _delta_by_source(
 
     # Update changed and new sources via update_documents (delete-then-reindex)
     changed_docs: List[Document] = []
+    added_count = 0
+    changed_count = 0
     for source, docs in new_docs_by_source.items():
-        if existing_map.get(source) != new_hash_by_source[source]:
+        if source not in existing_map:
+            added_count += 1
+            changed_docs.extend(docs)
+        elif existing_map[source] != new_hash_by_source[source]:
+            changed_count += 1
             changed_docs.extend(docs)
 
     if changed_docs:
         update_documents(loader_id, changed_docs, user_config, opt_config, progress=progress)
 
-    changed_source_count = len(set(d.metadata.get("source", "") for d in changed_docs))
+    stats = RunStats(
+        added=added_count,
+        changed=changed_count,
+        deleted=len(deleted_sources),
+        unchanged=len(new_docs_by_source) - added_count - changed_count,
+    )
     if progress is not None:
         progress.emit(
             "Phase 2/4 Load",
-            f"Delta compared | deleted {len(deleted_sources)} | changed sources {changed_source_count}",
-            processed=changed_source_count + len(deleted_sources),
-            total=len(new_docs_by_source) + len(deleted_sources),
+            f"Delta compared | added {stats.added} | changed {stats.changed} | deleted {stats.deleted}",
+            processed=stats.added + stats.changed + stats.deleted,
+            total=len(new_docs_by_source) + stats.deleted,
         )
     logger.info(
-        f"_delta_by_source '{loader_id}': {len(deleted_sources)} deleted, "
-        f"{len(changed_docs)} chunks re-indexed from {changed_source_count} changed sources"
+        f"_delta_by_source '{loader_id}': {stats.deleted} deleted, {stats.added} added, "
+        f"{stats.changed} changed, {stats.unchanged} unchanged ({len(changed_docs)} documents re-indexed)"
     )
+    return stats

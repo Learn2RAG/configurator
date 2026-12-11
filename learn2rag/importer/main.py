@@ -20,7 +20,6 @@ import os
 import logging
 import importlib.resources
 import warnings
-from datetime import datetime, timezone
 from pathlib import Path
 from .config.config_constants import LOGS_DIR, VERSION
 from .utils.logging_setup import setup_logging
@@ -28,7 +27,6 @@ from .utils.config_loader import load_json_config, validate_config_entry
 from .loaders.process_loaders import process_configuration_entries, process_delta_imports
 from .utils.import_state import ImportState
 from .utils.progress import ImportProgress
-from learn2rag.pipeline.ingestion import index
 
 
 logger = logging.getLogger("Learn2RAGImporter")
@@ -173,33 +171,19 @@ def main(args: argparse.Namespace) -> int:
                 logger.info("Import completed: all %d loader(s) succeeded.", succeeded_count)
                 return EXIT_OK
             else:
-                # full import: all documents load and directly ingest in Qdrant
+                # full import: each loader is loaded and indexed in turn; its run
+                # (duration, counts, outcome) is recorded in the import state
                 logger.info("Running full import")
-                
-                # Record import start time for all loaders
-                import_start = datetime.now(timezone.utc)
-                for entry in config.get("loaders", []):
-                    loader_id = entry.get("loader_id")
-                    if loader_id:
-                        import_state.record_import_start(loader_id, import_start)
-                
-                all_documents = process_configuration_entries(
+
+                all_documents, total_loaded = process_configuration_entries(
                     config.get("loaders", []),
-                    progress=progress,
-                    import_state=import_state,
                     user_config=user_config,
                     opt_config=opt_config,
+                    import_state=import_state,
+                    progress=progress,
+                    collect_documents=args.save_documents,
                 )
-                logger.debug(f"Total documents loaded: {len(all_documents)}")
-                progress.start_indexing(len(all_documents))
-                index(all_documents, user_config, opt_config, progress=progress)
-                # Only save success for loaders that didn't fail
-                failed_loader_ids = {loader_id for loader_id, _ in progress.failed_loaders}
-                for entry in config.get("loaders", []):
-                    loader_id = entry.get("loader_id")
-                    if loader_id and loader_id not in failed_loader_ids:
-                        import_state.save_success(loader_id)
-                        logger.info(f"Updated import state timestamp for loader '{loader_id}'")
+                logger.debug(f"Total documents loaded: {total_loaded}")
 
                 # JSON-Dump für Rückwärtskompatibilität (nur mit --save-documents)
                 if args.save_documents:
@@ -208,7 +192,7 @@ def main(args: argparse.Namespace) -> int:
                         json.dump([{"metadata": doc.metadata, "content": doc.page_content} for doc in all_documents], f, ensure_ascii=False, indent=4)
                     logger.debug('Documents saved to: %s', output_path)
 
-                progress.finish_import(total_documents=len(all_documents))
+                progress.finish_import(total_documents=total_loaded)
                 succeeded_count = progress.total_loaders - len(progress.failed_loaders)
                 if progress.failed_loaders:
                     logger.error(

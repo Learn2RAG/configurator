@@ -26,7 +26,7 @@ from ..loaders.mediawiki_loader import (
 )
 from ..loaders.errors import LoaderAccessError
 from ..utils.config_loader import validate_config_entry
-from ..utils.import_state import ImportState
+from ..utils.import_state import ImportState, RunStats
 
 # Set RUN_INTEGRATION_TESTS=1 to run tests that require network access.
 _RUN_INTEGRATION: bool = os.environ.get("RUN_INTEGRATION_TESTS", "0") == "1"
@@ -145,11 +145,12 @@ class LoaderFailureHandlingTestCase(unittest.TestCase):
     def test_import_state_tracks_consecutive_failures(self) -> None:
         temp_state = pathlib.Path(tempfile.mkdtemp(prefix="learn2rag_import_state_")) / "import_state.json"
         state = ImportState(str(temp_state))
-        state.record_import_start("loader_1", datetime(2026, 8, 1, tzinfo=timezone.utc))
-        state.save_success("loader_1")
+        state.begin_run("loader_1", "full", started_at=datetime(2026, 8, 1, tzinfo=timezone.utc))
+        state.finish_run("loader_1", RunStats())
 
         self.assertEqual(state.get_consecutive_failures("loader_1"), 0)
-        self.assertEqual(state.record_failure("loader_1"), 1)
+        state.begin_run("loader_1", "delta")
+        self.assertEqual(state.fail_run("loader_1", "boom"), 1)
         self.assertEqual(state.get_consecutive_failures("loader_1"), 1)
         state.reset_failures("loader_1")
         self.assertEqual(state.get_consecutive_failures("loader_1"), 0)
@@ -1023,7 +1024,9 @@ class MediaWikiDeltaFailSafeTestCase(unittest.TestCase):
         mock_delete_documents.assert_not_called()
         mock_load_from_mediawiki.assert_not_called()
         mock_index.assert_not_called()
-        import_state.save_success.assert_not_called()
+        import_state.finish_run.assert_not_called()
+        import_state.skip_run.assert_called_once()
+        import_state.fail_run.assert_not_called()
 
     @patch("learn2rag.importer.loaders.process_loaders.index")
     @patch("learn2rag.importer.loaders.process_loaders.delete_documents")
@@ -1062,7 +1065,9 @@ class MediaWikiDeltaFailSafeTestCase(unittest.TestCase):
 
         mock_delete_documents.assert_not_called()
         mock_index.assert_not_called()
-        import_state.save_success.assert_not_called()
+        import_state.finish_run.assert_not_called()
+        import_state.skip_run.assert_called_once()
+        import_state.fail_run.assert_not_called()
 
 
 class DrupalLoaderUnitTestCase(unittest.TestCase):

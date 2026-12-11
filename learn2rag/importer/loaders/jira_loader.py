@@ -16,7 +16,7 @@ Last Modified: August 31, 2026
 import hashlib
 import logging
 from datetime import datetime, timezone
-from typing import Any, Dict, Generator, List, Optional, Union
+from typing import TYPE_CHECKING, Any, Dict, Generator, List, Optional, Union
 
 import requests
 from langchain_core.documents import Document
@@ -24,7 +24,13 @@ from langchain_core.documents import Document
 from ..globals import stop_loading
 from ..loaders.errors import LoaderAccessError
 
+if TYPE_CHECKING:
+    from ..utils.progress import ImportProgress
+
 logger = logging.getLogger("Learn2RAGImporter")
+
+# Emit a progress line every N loaded issues
+_PROGRESS_EVERY = 50
 
 
 def _build_session(auth_type: str, username: str, password: str, token: str) -> requests.Session:
@@ -405,6 +411,7 @@ def load_from_jira(
     include_comments: bool = False,
     since: Optional[datetime] = None,
     max_issues: int = 0,
+    progress: Optional["ImportProgress"] = None,
 ) -> List[Document]:
     """Load Jira issues and map them to one Document per issue."""
     projects = projects or []
@@ -446,11 +453,25 @@ def load_from_jira(
         )
         if doc is not None:
             documents.append(doc)
+            if progress is not None and len(documents) % _PROGRESS_EVERY == 0:
+                progress.emit(
+                    "Phase 2/4 Load",
+                    f"Loaded {len(documents)} Jira issues",
+                    processed=len(documents),
+                    source=base_url,
+                )
 
         if max_issues > 0 and len(documents) >= max_issues:
             logger.info("JiraLoader: reached max_issues limit (%d)", max_issues)
             break
 
+    if progress is not None:
+        progress.emit(
+            "Phase 2/4 Load",
+            f"Jira issues loaded | {len(documents)} issues",
+            processed=len(documents),
+            source=base_url,
+        )
     logger.info("JiraLoader: loaded %s document(s)", len(documents))
     return documents
 
