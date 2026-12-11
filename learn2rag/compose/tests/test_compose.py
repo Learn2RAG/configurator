@@ -1,3 +1,4 @@
+import contextlib
 import os
 import pathlib
 import time
@@ -6,7 +7,7 @@ import sys
 
 import psutil
 
-from .. import Project, con, process_running, process_start, same_process_start
+from .. import CREATE_TIME_TOLERANCE, Project, con, process_running, process_start, same_process_start
 
 
 data_dir = pathlib.Path(__file__).parent.resolve() / 'data'
@@ -116,8 +117,13 @@ class ComposeTestCase(unittest.TestCase):
         return psutil.Process(pid)
 
     def _kill(self, process: psutil.Process) -> None:
-        process.kill()
-        process.wait(timeout=5)
+        """Kill the process and its children (the shell's sleep), which
+        would otherwise keep running and hold pytest's output open."""
+        processes = [*process.children(recursive=True), process]
+        for p in processes:
+            with contextlib.suppress(psutil.NoSuchProcess):
+                p.kill()
+        psutil.wait_procs(processes, timeout=5)
 
     def test_reused_pid_is_not_running(self) -> None:
         name = 'test_reused_pid_is_not_running'
@@ -129,6 +135,48 @@ class ComposeTestCase(unittest.TestCase):
             assert process.is_running()
         finally:
             self._kill(process)
+
+    def _simulate_pid_taken_by_unrelated_process(self, name: str) -> psutil.Popen:
+        """Start a project, end its service and give the recorded pid to an
+        unrelated process, as after a reboot or an unclean shutdown."""
+        self.project = Project.create(get_yaml_path('sleep'), name)
+        assert self.project is not None
+        self.project.start()
+        service_pid, = con.execute('SELECT pid FROM services WHERE project = ?', (name,)).fetchone()
+        self._kill(psutil.Process(service_pid))
+        # a reused pid belongs to a process started later than the recorded
+        # one; within the tolerance it would count as the same process
+        time.sleep(CREATE_TIME_TOLERANCE + 0.5)
+        # its own session, so that killing its process group cannot hit pytest
+        unrelated = psutil.Popen([sys.executable, '-c', 'import time; time.sleep(60)'], start_new_session=True)
+        con.execute('UPDATE services SET pid = ? WHERE project = ?', (unrelated.pid, name))
+        con.commit()
+        return unrelated
+
+    def test_pid_taken_by_unrelated_process_is_not_running(self) -> None:
+        name = 'test_pid_taken_by_unrelated_process_is_not_running'
+        unrelated = self._simulate_pid_taken_by_unrelated_process(name)
+        try:
+            # what the pipelines page does
+            self.project = Project.get(name)
+            assert self.project is not None
+            assert not self.project.running
+            assert unrelated.is_running()
+        finally:
+            self._kill(unrelated)
+
+    def test_stop_does_not_kill_unrelated_process(self) -> None:
+        name = 'test_stop_does_not_kill_unrelated_process'
+        unrelated = self._simulate_pid_taken_by_unrelated_process(name)
+        try:
+            # what the stop button does
+            self.project = Project.get(name, check=False)
+            assert self.project is not None
+            self.project.stop()
+            assert not self.project.running
+            assert unrelated.is_running()
+        finally:
+            self._kill(unrelated)
 
     def test_stop_does_not_kill_reused_pid(self) -> None:
         name = 'test_stop_does_not_kill_reused_pid'
