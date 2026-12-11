@@ -49,6 +49,9 @@ def configure_logging(config_path: pathlib.Path, debug: bool) -> None:
 
 
 if __name__ == '__main__':
+    # Must run before logging is configured, so console handlers bind to the safe proxies.
+    from learn2rag.safe_streams import install_safe_std_streams
+    install_safe_std_streams()
     sys.excepthook = excepthook
     config: dict[str, Any] = {}
     try:
@@ -101,4 +104,6 @@ if __name__ == '__main__':
         )
         scheduler.start()
     else:
-        module.main(*module_args, **module_kwargs)
+        result = module.main(*module_args, **module_kwargs)
+        if isinstance(result, int) and result != 0:
+            sys.exit(result)

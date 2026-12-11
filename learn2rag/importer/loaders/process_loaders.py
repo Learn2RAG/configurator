@@ -6,9 +6,9 @@ This module processes configuration entries and delegates loading to specific lo
 
 Author: Kyrill Meyer
 Institution: IFDT
-Version: 0.0.10
+Version: 0.0.11
 Creation Date: June 10, 2025
-Last Modified: August 31, 2026
+Last Modified: December 12, 2026
 """
 
 import hashlib
@@ -23,7 +23,8 @@ from learn2rag.pipeline.store import get_documents, delete_documents, delete_col
 from ..config.config_constants import DEFAULT_FAILURE_THRESHOLD
 from ..globals import stop_loading
 from langchain_core.documents import Document
-from .directory_loader import load_from_directory
+from .directory_loader import load_from_directory, is_directory_readable
+from .errors import LoaderAccessError
 from .csv_loader import load_from_csv
 from .html_loader import load_html_content
 from .sharepoint_loader import load_from_sharepoint, get_all_sharepoint_document_ids
@@ -47,11 +48,31 @@ def _purge_if_threshold_exceeded(
     user_config: Optional[Dict[str, Any]],
     opt_config: Optional[Dict[str, Any]],
     progress: Optional["ImportProgress"] = None,
+    error: Optional[BaseException] = None,
 ) -> None:
-    """Delete all indexed documents for a loader once its consecutive-failure threshold is reached."""
+    """Delete all indexed documents for a loader once its consecutive-failure threshold is reached.
+
+    Documents are only purged if the failure that triggered this check is a
+    ``LoaderAccessError`` (source unavailable) and, for local file sources, the
+    path really is no longer accessible. Any other error (processing failures,
+    broken console streams, ...) never deletes data.
+    """
     threshold = int(entry.get("failure_threshold", DEFAULT_FAILURE_THRESHOLD))
     failures = import_state.get_consecutive_failures(loader_id)
     if failures < threshold:
+        return
+    if error is not None and not isinstance(error, LoaderAccessError):
+        logger.warning(
+            f"Loader '{loader_id}' reached failure threshold ({failures}/{threshold}), but the last "
+            f"error is not a source access error ({type(error).__name__}); skipping Qdrant purge."
+        )
+        return
+    local_path = _local_source_path(entry)
+    if local_path is not None and _local_source_accessible(local_path):
+        logger.warning(
+            f"Loader '{loader_id}' reached failure threshold ({failures}/{threshold}), but its source "
+            f"'{local_path}' is still accessible; skipping Qdrant purge."
+        )
         return
     if user_config is None or opt_config is None:
         logger.warning(
@@ -67,6 +88,26 @@ def _purge_if_threshold_exceeded(
     if progress is not None:
         progress.emit("Phase 2/4 Load", message)
     delete_collection(loader_id, user_config, opt_config)
+
+
+def _local_source_path(entry: Dict[str, Any]) -> Optional[str]:
+    """Return the filesystem path of a local loader (DirectoryLoader, CSVLoader), else None."""
+    if entry.get("loader_type") in ("DirectoryLoader", "CSVLoader"):
+        path = entry.get("path")
+        return str(path) if path else None
+    return None
+
+
+def _local_source_accessible(path: str) -> bool:
+    """Return True if a local file or directory source can still be read."""
+    if os.path.isdir(path):
+        return is_directory_readable(path)
+    try:
+        with open(path, "rb") as f:
+            f.read(1)
+        return True
+    except OSError:
+        return False
 
 
 def _entry_source(entry: Dict[str, Any]) -> str:
@@ -294,7 +335,7 @@ def process_configuration_entries(
                 progress.record_loader_failure(loader_id, str(e))
             if import_state is not None and loader_id:
                 import_state.record_failure(loader_id)
-                _purge_if_threshold_exceeded(loader_id, entry, import_state, user_config, opt_config, progress=progress)
+                _purge_if_threshold_exceeded(loader_id, entry, import_state, user_config, opt_config, progress=progress, error=e)
 
     return all_documents
 
@@ -736,7 +777,7 @@ def process_delta_imports(
             if progress is not None:
                 progress.record_loader_failure(loader_id, str(e))
             import_state.record_failure(loader_id)
-            _purge_if_threshold_exceeded(loader_id, entry, import_state, user_config, opt_config, progress=progress)
+            _purge_if_threshold_exceeded(loader_id, entry, import_state, user_config, opt_config, progress=progress, error=e)
 
 
 def _delta_by_source(

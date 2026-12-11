@@ -5,18 +5,20 @@ Description:
 This module handles loading documents from directories.
 
 Author: Kyrill Meyer
-Version: 0.0.8
+Version: 0.0.9
 Institution: IFDT
 Creation Date: June 10, 2025
-Last Modified: August 31, 2026
+Last Modified: Decemer 12, 2026
 """
 import hashlib
 import logging
 import os
+import sys
 from datetime import datetime
 from typing import List, Union, Optional, TYPE_CHECKING
+from learn2rag.safe_streams import install_safe_std_streams
 from ..globals import stop_loading
-from ..loaders.errors import LoaderAccessError
+from ..loaders.errors import LoaderAccessError, LoaderProcessingError
 from langchain_community.document_loaders import DirectoryLoader, PyPDFLoader
 from langchain_core.documents import Document
 
@@ -30,6 +32,32 @@ logging.getLogger("pdfminer").setLevel(logging.ERROR)
 logger = logging.getLogger("Learn2RAGImporter")
 
 _DIRECTORY_STATUS_INTERVAL = 25
+
+
+def _console_progress_enabled() -> bool:
+    """Show the tqdm progress bar only when stderr is an interactive terminal.
+
+    stderr is wrapped in a SafeStream first, so if the terminal disappears later
+    (e.g. the SSH session is closed while a scheduled import runs), writes from
+    tqdm are silently dropped instead of failing with EIO.
+    """
+    install_safe_std_streams()
+    try:
+        return sys.stderr is not None and sys.stderr.isatty()
+    except (OSError, ValueError):
+        return False
+
+
+def is_directory_readable(path: str) -> bool:
+    """Return True if ``path`` is an existing directory whose entries can be listed."""
+    try:
+        if not os.path.isdir(path):
+            return False
+        with os.scandir(path) as it:
+            next(it, None)
+        return True
+    except OSError:
+        return False
 
 def ensure_pandoc_available() -> None:
     """Checks if pandoc is available and downloads it with pypandoc if necessary."""
@@ -75,9 +103,11 @@ def load_from_directory(path: str, recursive: Union[bool, str], silent_errors: b
 
 
     text_loader_kwargs = {"autodetect_encoding": True, "detect_language_per_element": False, "mode": "single"}
+    # tqdm progress bar only on an interactive console; without one, progress is
+    # reported through ImportProgress only (see _console_progress_enabled).
     loader = DirectoryLoader(
         path,
-        show_progress=True,
+        show_progress=_console_progress_enabled(),
         loader_kwargs=text_loader_kwargs,
         recursive=recursive,
         silent_errors=silent_errors,
@@ -123,7 +153,14 @@ def load_from_directory(path: str, recursive: Union[bool, str], silent_errors: b
             )
     except Exception as e:
         logger.error(f"Error loading documents from directory: {e}")
-        raise LoaderAccessError(f"Error loading documents from directory '{path}': {e}") from e
+        # Only treat the error as a source access problem if the directory really is
+        # gone or unreadable; otherwise it is a processing error (e.g. broken stderr)
+        # that must not count towards purging the loader's documents.
+        if not is_directory_readable(path):
+            raise LoaderAccessError(f"Error loading documents from directory '{path}': {e}") from e
+        raise LoaderProcessingError(
+            f"Error processing documents from directory '{path}' (directory is still readable): {e}"
+        ) from e
     
     for doc in loaded_documents:
         if stop_loading:

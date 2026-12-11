@@ -18,7 +18,6 @@ import argparse
 import json
 import os
 import logging
-import sys
 import importlib.resources
 import warnings
 from datetime import datetime, timezone
@@ -104,8 +103,18 @@ def init(args: argparse.Namespace) -> None:
     logger.info("Application started.")
 
 
+EXIT_OK = 0
+EXIT_CONFIG_INVALID = 1
+EXIT_LOADERS_FAILED = 3
+
+
 #main function to run the application
-def main(args: argparse.Namespace) -> None:
+def main(args: argparse.Namespace) -> int:
+    """Run one import and return an exit code (0 = ok, 1 = invalid config, 3 = loader(s) failed).
+
+    main() does not call sys.exit itself, so it can run as a scheduled job without
+    raising SystemExit; callers that run it once pass the result to sys.exit.
+    """
     try:
         config = load_json_config(args.config)
         logger.debug("Configuration loaded successfully, starting validation...")
@@ -160,9 +169,9 @@ def main(args: argparse.Namespace) -> None:
                         len(progress.failed_loaders),
                         ", ".join(f"{loader_id} ({error})" for loader_id, error in progress.failed_loaders),
                     )
-                    sys.exit(3)
-                else:
-                    logger.info("Import completed: all %d loader(s) succeeded.", succeeded_count)
+                    return EXIT_LOADERS_FAILED
+                logger.info("Import completed: all %d loader(s) succeeded.", succeeded_count)
+                return EXIT_OK
             else:
                 # full import: all documents load and directly ingest in Qdrant
                 logger.info("Running full import")
@@ -208,13 +217,13 @@ def main(args: argparse.Namespace) -> None:
                         len(progress.failed_loaders),
                         ", ".join(f"{loader_id} ({error})" for loader_id, error in progress.failed_loaders),
                     )
-                    sys.exit(3)
-                else:
-                    logger.info("Import completed: all %d loader(s) succeeded.", succeeded_count)
+                    return EXIT_LOADERS_FAILED
+                logger.info("Import completed: all %d loader(s) succeeded.", succeeded_count)
+                return EXIT_OK
         else:
             logger.error("Configuration validation failed. No documents were processed.")
             progress.fail_import("Configuration validation failed")
-            sys.exit(1)
+            return EXIT_CONFIG_INVALID
 
     except Exception:
         if 'progress' in locals():
