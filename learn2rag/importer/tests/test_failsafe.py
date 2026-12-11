@@ -1,5 +1,6 @@
 """Regression tests for the detached-terminal incident (EIO on stderr led to a Qdrant purge)."""
 import io
+import logging
 import pathlib
 import shutil
 import tempfile
@@ -71,6 +72,10 @@ class DirectoryLoaderErrorClassificationTestCase(unittest.TestCase):
 
     def test_progress_bar_on_closed_terminal_does_not_fail(self) -> None:
         """Progress bar is enabled (stderr claims to be a TTY), but writes fail with EIO."""
+        # pytest's live logging (log_cli) re-installs its own sys.stderr on every log
+        # record, which would undo the patch below; keep logging quiet for this call.
+        logging.disable(logging.CRITICAL)
+        self.addCleanup(logging.disable, logging.NOTSET)
         with patch("sys.stderr", _ClosedTerminal()), patch(
             "learn2rag.importer.loaders.directory_loader.DirectoryLoader",
             wraps=DirectoryLoader,
