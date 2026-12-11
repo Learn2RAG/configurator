@@ -238,7 +238,7 @@ def create_chat_model(*, api: LLMApi, url: str, token: str | None, model: str, p
         'token': token,
         'model': model,
         'proxy': proxy,
-        'reasoning': _parse_reasoning(os.environ.get('LLM_API_REASONING')),
+        'reasoning': _parse_reasoning(reasoning),
         'num_ctx': num_ctx,
         'temperature': temperature,
     }
