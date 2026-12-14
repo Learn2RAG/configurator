@@ -115,7 +115,9 @@ class OpenAIClient(LLMClient):
         self.chat_model = ChatOpenAI(
             model=model,
             base_url=url,
-            api_key=token,
+            # Servers without authentication need an empty key, None would make
+            # the client fail or fall back to the OPENAI_API_KEY environment variable
+            api_key=token or SecretStr(''),
             **extra,
         )
 

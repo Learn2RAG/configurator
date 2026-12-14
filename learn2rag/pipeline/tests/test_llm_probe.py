@@ -1,3 +1,4 @@
+import os
 import unittest
 from typing import Any
 from unittest import mock
@@ -171,6 +172,15 @@ class ClientSettingsTestCase(unittest.TestCase):
         self.assertEqual(self.openai(reasoning='low').reasoning_effort, 'low')
         self.assertIsNone(self.openai().reasoning_effort)
         self.assertIsNone(self.openai(reasoning=True).reasoning_effort)
+
+    def test_openai_without_token(self) -> None:
+        # The pipeline passes a missing token as None, the probe as '', both have to work alike
+        tokens: tuple[Any, ...] = (None, '')
+        for token in tokens:
+            with self.subTest(token=token), mock.patch.dict(os.environ, {'OPENAI_API_KEY': 'env-key'}):
+                chat_model: Any = OpenAIClient(url='https://example.com/v1', token=token, model='m', proxy=None).chat_model
+                self.assertIsNotNone(chat_model.client)
+                self.assertEqual(chat_model.openai_api_key.get_secret_value(), '')
 
     def test_openai_temperature(self) -> None:
         self.assertEqual(self.openai().temperature, DEFAULT_TEMPERATURE)
