@@ -606,14 +606,17 @@ def create_app(config: dict[str, Any]={}) -> Flask:
             language_model['url'] = language_model['url'].replace('http://', 'https://', 1)
             app.logger.info(f"SSL detected. Altered LLM API URL to: {language_model['url']}")
 
-        # Per-model defaults (reasoning, num_ctx) from SUGGESTED_MODELS, matched by model name
-        for suggested in app.config.get('SUGGESTED_MODELS', {}).values():
-            suggested_config = suggested.get('config', {})
-            if suggested_config.get('model') == language_model.get('model'):
-                for key in ('reasoning', 'num_ctx'):
-                    if key in suggested_config:
-                        language_model.setdefault(key, suggested_config[key])
-                break
+        # Per-model defaults (reasoning, num_ctx) from SUGGESTED_MODELS, matched by model name.
+        # Only for entries which were not probed: a probed entry always contains temperature,
+        # a missing reasoning there means the model default and must not be overridden.
+        if 'temperature' not in language_model:
+            for suggested in app.config.get('SUGGESTED_MODELS', {}).values():
+                suggested_config = suggested.get('config', {})
+                if suggested_config.get('model') == language_model.get('model'):
+                    for key in ('reasoning', 'num_ctx'):
+                        if key in suggested_config:
+                            language_model.setdefault(key, suggested_config[key])
+                    break
 
         # Format the import config
         import_config = {
