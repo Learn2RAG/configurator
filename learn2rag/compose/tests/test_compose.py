@@ -1,7 +1,10 @@
 import pathlib
+import tempfile
 import time
 import unittest
 import sys
+
+import yaml
 
 from .. import Project
 
@@ -78,3 +81,36 @@ class ComposeTestCase(unittest.TestCase):
         assert not self.project.running
         assert not self.project.succeeded
         assert not self.project.failed
+
+
+class StderrFileTestCase(unittest.TestCase):
+    def run_project(self, name: str, script: str) -> tuple[Project, str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            log = pathlib.Path(tmp) / 'logs' / 'error.log'
+            command = ['cmd.exe', '/c', script] if is_windows else ['/bin/sh', '-c', script]
+            project_file = pathlib.Path(tmp) / 'project.yml'
+            project_file.write_text(yaml.safe_dump({'services': {'qdrant': {'command': command, 'stderr_file': str(log)}}}))
+            project = Project.create(project_file, name)
+            assert project is not None
+            self.addCleanup(project.remove)
+            project.start()
+            current: Project | None = None
+            for _ in range(50):
+                current = Project.get(name)
+                assert current is not None
+                if not current.running:
+                    break
+                time.sleep(0.1)
+            assert current is not None
+            return current, log.read_text(encoding='utf-8') if log.exists() else ''
+
+    def test_failure_is_written(self) -> None:
+        project, log = self.run_project('stderr_failure', 'echo Address in use 1>&2 && exit 3')
+        self.assertTrue(project.failed)
+        self.assertIn('Address in use', log)
+        self.assertRegex(log, r'\d{4}-\d\d-\d\d \d\d:\d\d:\d\d,\d{3} ERROR    qdrant exited with status 3')
+
+    def test_success_is_not_written(self) -> None:
+        project, log = self.run_project('stderr_success', 'echo started && exit 0')
+        self.assertTrue(project.succeeded)
+        self.assertEqual(log, '')

@@ -113,6 +113,8 @@ services:
       - '{{learn2rag_path}}/services/qdrant/qdrant{% if is_windows %}.exe{% endif %}'
       - '--config-path'
       - '{{storage_path}}/qdrant_config.yml'
+    # Qdrant reports start errors, e.g. a port in use, only on stderr
+    stderr_file: '{{storage_path}}/logs/error.log'
   # !!! {% endif %}
   main:
     working_dir: '{{storage_path}}'
