@@ -114,6 +114,8 @@ services:
       - '{{learn2rag_path}}/services/qdrant/qdrant{% if is_windows %}.exe{% endif %}'
       - '--config-path'
       - '{{storage_path}}/qdrant_config.yml'
+    # Qdrant reports start errors, e.g. a port in use, only on stderr
+    stderr_file: '{{storage_path}}/logs/error.log'
   # !!! {% endif %}
   import:
     working_dir: '{{storage_path}}'
@@ -146,6 +148,7 @@ services:
       LLM_API_MODEL: '{{language_model.model}}'
       LLM_API_REASONING: '{{ language_model.reasoning if language_model.reasoning is defined else "" }}'
       LLM_API_NUM_CTX: '{{ language_model.num_ctx if language_model.num_ctx is defined else "" }}'
+      LLM_API_TEMPERATURE: '{{ language_model.temperature if language_model.temperature is defined else "" }}'
   rag:
     working_dir: '{{storage_path}}'
     command:
@@ -192,6 +195,7 @@ services:
       LLM_API_MODEL: '{{language_model.model}}'
       LLM_API_REASONING: '{{ language_model.reasoning if language_model.reasoning is defined else "" }}'
       LLM_API_NUM_CTX: '{{ language_model.num_ctx if language_model.num_ctx is defined else "" }}'
+      LLM_API_TEMPERATURE: '{{ language_model.temperature if language_model.temperature is defined else "" }}'
     healthcheck:
       # TODO: We only support ['CMD', 'curl', '-f', ...]
       test: ['CMD', 'curl', '-f', '{{learn2rag_scheme}}://localhost:{{ports.pipeline}}/health']

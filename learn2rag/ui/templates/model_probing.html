@@ -1,0 +1,10 @@
+<div class="alert alert-info" role="alert">
+  <div class="spinner-border text-info spinner-border-sm" role="status">
+    <span class="visually-hidden">{{gettext('Please wait')}}</span>
+  </div>
+  {% if job and job.state == 'testing' %}
+  {{gettext('The language model is being tested, please wait')}}
+  {% else %}
+  {{gettext('The language model is being loaded into memory, please wait (%(seconds)s s)', seconds=(job.elapsed if job else 0)|round|int)}}
+  {% endif %}
+</div>

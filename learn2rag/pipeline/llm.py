@@ -71,6 +71,24 @@ def llm_client(cls: type[LLMClient]) -> type[LLMClient]:
     llms[cls.ID] = cls; return cls
 
 
+def mask_secret(value: str | SecretStr | None) -> str:
+    '''For logs and UI: only the end of a long secret stays visible, short secrets are hidden completely'''
+    secret = value.get_secret_value() if isinstance(value, SecretStr) else (value or '')
+    if not secret:
+        return ''
+    return '…' + secret[-4:] if len(secret) >= 12 else '***'
+
+
+DEFAULT_TEMPERATURE = 0.0
+'''Used when a model has no probed temperature: deterministic answers work best for demos'''
+
+DEFAULT_OLLAMA_NUM_CTX = 65536
+'''
+Used when a model has no num_ctx. Otherwise Ollama may choose the full context of the model
+(e.g. 262144 tokens for qwen3), which occupies a whole GPU and leaves no memory for embeddings.
+'''
+
+
 # First @llm_client would be the default in UI when adding an external model
 @llm_client
 class OpenAIClient(LLMClient):
@@ -78,12 +96,29 @@ class OpenAIClient(LLMClient):
     ID = LLMApi.OpenAI
     LABEL = 'OpenAI'
 
-    def __init__(self, *, url: str, token: SecretStr, model: str, proxy: str | None, **_: Any) -> None:
+    def __init__(self, *, url: str, token: SecretStr, model: str, proxy: str | None,
+                 reasoning: bool | str | None = None, temperature: float | None = DEFAULT_TEMPERATURE,
+                 max_tokens: int | None = None, timeout: float | None = None, **_: Any) -> None:
+        # None means: use the provider default
+        extra: dict[str, Any] = {}
+        if reasoning is False:
+            extra['reasoning_effort'] = 'none'
+        elif isinstance(reasoning, str):
+            extra['reasoning_effort'] = reasoning
+        if temperature is not None:
+            extra['temperature'] = temperature
+        if max_tokens is not None:
+            extra['max_tokens'] = max_tokens
+        if timeout is not None:
+            extra['timeout'] = timeout
+            extra['max_retries'] = 0
         self.chat_model = ChatOpenAI(
             model=model,
-            temperature=0,
             base_url=url,
-            api_key=token,
+            # Servers without authentication need an empty key, None would make
+            # the client fail or fall back to the OPENAI_API_KEY environment variable
+            api_key=token or SecretStr(''),
+            **extra,
         )
 
     @staticmethod
@@ -103,22 +138,26 @@ class OllamaClient(LLMClient):
     LABEL = 'Ollama'
 
     def __init__(self, *, url: str, token: str | None, model: str, proxy: str | None,
-                 reasoning: bool | str | None = None, num_ctx: int | None = None) -> None:
+                 reasoning: bool | str | None = None, num_ctx: int | None = None,
+                 temperature: float | None = DEFAULT_TEMPERATURE,
+                 max_tokens: int | None = None, timeout: float | None = None, **_: Any) -> None:
         # None means: use the model/Ollama default
         extra: dict[str, Any] = {}
         if reasoning is not None:
             extra['reasoning'] = reasoning
-        if num_ctx is not None:
-            extra['num_ctx'] = num_ctx
+        extra['num_ctx'] = num_ctx if num_ctx is not None else DEFAULT_OLLAMA_NUM_CTX
+        if temperature is not None:
+            extra['temperature'] = temperature
+        if max_tokens is not None:
+            extra['num_predict'] = max_tokens
         self.chat_model = ChatOllama(
             model=model,
-            temperature=0,
             base_url=url,
             **extra,
             client_kwargs={
                 'headers': {'Authorization': f'Bearer {token}'} if token else {},
                 'proxy': proxy,
-                'timeout': _ollama_timeout(),
+                'timeout': httpx.Timeout(timeout) if timeout is not None else _ollama_timeout(),
             },
         )
 
@@ -180,17 +219,32 @@ def _parse_reasoning(value: str | None) -> bool | str | None:
     return None
 
 
-def create_chat_model(*, api: LLMApi, url: str, token: str | None, model: str, proxy: str | None, reasoning: str | None, num_ctx: int | None) -> BaseChatModel:
+def _parse_temperature(value: str | None) -> float | None:
+    '''empty -> DEFAULT_TEMPERATURE, "default" -> None (provider default), number -> float'''
+    if not value:
+        return DEFAULT_TEMPERATURE
+    if value.lower() in ('default', 'none'):
+        return None
+    try:
+        return float(value)
+    except ValueError:
+        logger.warning('Invalid LLM_API_TEMPERATURE=%r. Using %s.', value, DEFAULT_TEMPERATURE)
+        return DEFAULT_TEMPERATURE
+
+
+def create_chat_model(*, api: LLMApi, url: str, token: str | None, model: str, proxy: str | None, reasoning: str | None, num_ctx: int | None,
+                      temperature: float | None = DEFAULT_TEMPERATURE) -> BaseChatModel:
     '''Returns an instance of LLM client'''
-    llm_kwargs = {
+    llm_kwargs: dict[str, Any] = {
         'url': url,
         'token': token,
         'model': model,
         'proxy': proxy,
-        'reasoning': _parse_reasoning(os.environ.get('LLM_API_REASONING')),
+        'reasoning': _parse_reasoning(reasoning),
         'num_ctx': num_ctx,
+        'temperature': temperature,
     }
-    logger.debug('Using LLM args: %s', llm_kwargs)
+    logger.debug('Using LLM args: %s', {**llm_kwargs, 'token': mask_secret(llm_kwargs['token'])})
     return llms[api](**llm_kwargs).chat_model
 
 
@@ -203,6 +257,7 @@ def create_chat_model_from_env() -> BaseChatModel:
         proxy=os.environ.get('LLM_API_PROXY') or None,
         reasoning=os.environ.get('LLM_API_REASONING') or None,
         num_ctx=int(os.environ['LLM_API_NUM_CTX']) if 'LLM_API_NUM_CTX' in os.environ and os.environ['LLM_API_NUM_CTX'] != '' else None,
+        temperature=_parse_temperature(os.environ.get('LLM_API_TEMPERATURE')),
     )
 
 

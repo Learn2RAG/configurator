@@ -1,5 +1,6 @@
 from pathlib import Path
 import contextlib
+import datetime
 import json
 import logging
 import os
@@ -88,6 +89,23 @@ def kill_process(pid: int) -> None:
 
         except psutil.NoSuchProcess:
             logger.debug('Process %s already stopped, nothing to kill.', pid)
+
+
+def exit_code(pid: int) -> int | None:
+    '''Exit code of a stopped service, negative for a signal, None if unknown'''
+    status = exit_statuses.get(pid)
+    if status is None:
+        return None
+    # On Windows the dictionary holds the return code, elsewhere the waitpid status
+    return status if not hasattr(signal, 'SIGCHLD') else os.waitstatus_to_exitcode(status)
+
+
+def append_error(path: str | Path, name: str, message: str) -> None:
+    '''Appends a line in the format of the pipeline error log'''
+    now = datetime.datetime.now()
+    stamp = now.strftime('%Y-%m-%d %H:%M:%S') + f',{now.microsecond // 1000:03d}'
+    with open(path, 'a', encoding='utf-8') as f:
+        f.write(f'{stamp} {"ERROR":<8} {name} {message}\n')
 
 
 def init_db(con: sqlite3.Connection) -> None:
@@ -202,12 +220,27 @@ class Project():
 
         if stopped := list(filter(lambda row: not process_running(row['pid']), rows)):
             logger.info('Stopping project %s due to stopped services: %s', self.name, [row['name'] for row in stopped])
+            self.report_failures(stopped)
             self.stop(stopped=stopped)
 
             for process in stopped:
                 pid = process['pid']
                 if pid in active_popens:
                     del active_popens[pid]
+
+    def report_failures(self, stopped: list[sqlite3.Row]) -> None:
+        '''Services which write their errors only to stderr would otherwise fail without a trace in stderr_file'''
+        for process in stopped:
+            code = exit_code(process['pid'])
+            if not code:
+                continue
+            logger.error('Service %s of project %s exited with status %s', process['name'], self.name, code)
+            stderr_file = self.content['services'].get(process['name'], {}).get('stderr_file')
+            if stderr_file:
+                try:
+                    append_error(stderr_file, process['name'], f'exited with status {code}, stopping the project')
+                except OSError as e:
+                    logger.warning('Could not write to %s: %s', stderr_file, e)
 
     def healthcheck(self) -> None:
         # what it should be when there are no healthchecks defined?
@@ -287,7 +320,18 @@ class Project():
                     popen_args |= dict(
                         start_new_session=True,
                     )
-                proc = subprocess.Popen(service['command'], **popen_args)
+                stderr = None
+                if stderr_file := service.get('stderr_file'):
+                    # Appended, so the errors of the other services in the same file are kept
+                    Path(stderr_file).parent.mkdir(parents=True, exist_ok=True)
+                    stderr = open(stderr_file, 'a', encoding='utf-8')
+                    popen_args['stderr'] = stderr
+                try:
+                    proc = subprocess.Popen(service['command'], **popen_args)
+                finally:
+                    if stderr is not None:
+                        # The service has its own copy of the file handle
+                        stderr.close()
             except Exception as e:
                 # TODO stop already started processes immediately
                 con.rollback()

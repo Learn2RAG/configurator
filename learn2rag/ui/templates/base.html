@@ -64,7 +64,9 @@
 <script type="text/javascript">
   document.body.addEventListener('htmx:afterRequest', event => {
       // FIXME: successful boosted requests have !event.detail.successful
-      if (event.detail.successful || event.detail.boosted) {
+      // htmx follows HX-Redirect before it sets event.detail.successful
+      const redirected = !!event.detail.xhr?.getResponseHeader('HX-Redirect');
+      if (event.detail.successful || event.detail.boosted || redirected) {
           document.querySelector('#communication_error')?.remove();
       } else if (!document.querySelector('#communication_error')) {
           const el = document.createElement('div');
