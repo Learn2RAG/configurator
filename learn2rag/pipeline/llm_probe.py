@@ -1,7 +1,8 @@
 '''
 Probes a language model configuration before it is saved.
 
-Tries the preferred generation settings first (no reasoning, temperature 0)
+Tries the preferred generation settings first (no reasoning or medium reasoning
+for gpt-oss, temperature 0)
 and falls back to the provider defaults. Errors which can not be
 fixed by other settings (unreachable URL, invalid token, unknown model) stop
 the probe immediately, so the user can correct the configuration.
@@ -26,13 +27,13 @@ logger = logging.getLogger(__name__)
 # so it is only used when reasoning is disabled, cannot be disabled but works well (gpt-oss)
 # or the model has no reasoning at all.
 STEP_NO_REASONING = {'reasoning': False, 'temperature': 0.0}
-STEP_REASONING_LOW = {'reasoning': 'low', 'temperature': 0.0}
+STEP_REASONING_MEDIUM = {'reasoning': 'medium', 'temperature': 0.0}
 STEP_NO_REASONING_MODEL = {'reasoning': None, 'temperature': 0.0}
 STEP_DEFAULTS = {'reasoning': None, 'temperature': None}
 '''None means: use the provider default'''
 
-REASONING_LOW_MODELS = ('gpt-oss',)
-'''Models whose reasoning can not be disabled, but which work well with temperature 0 and low reasoning'''
+REASONING_MEDIUM_MODELS = ('gpt-oss',)
+'''Models whose reasoning can not be disabled, but which work well with temperature 0 and medium reasoning'''
 
 
 def probe_steps(model: str, thinking: bool | None) -> list[dict[str, Any]]:
@@ -41,8 +42,10 @@ def probe_steps(model: str, thinking: bool | None) -> list[dict[str, Any]]:
     thinking: if the model is known to have reasoning, None if unknown
     '''
     steps: list[dict[str, Any]] = [STEP_NO_REASONING]
-    if any(name in model.lower() for name in REASONING_LOW_MODELS):
-        steps.append(STEP_REASONING_LOW)
+    if any(name in model.lower() for name in REASONING_MEDIUM_MODELS):
+        # These APIs accept disabled reasoning but think anyway in a separate field,
+        # which the answer length check does not see, so medium reasoning is tried first
+        steps.insert(0, STEP_REASONING_MEDIUM)
     if thinking is False:
         steps.append(STEP_NO_REASONING_MODEL)
     steps.append(STEP_DEFAULTS)

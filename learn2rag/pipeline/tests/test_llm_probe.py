@@ -73,20 +73,28 @@ class ProbeModelTestCase(unittest.TestCase):
         self.assertEqual(len(calls), len(steps))
 
     def test_steps(self) -> None:
-        no_reasoning, low, no_reasoning_model, defaults = (
-            llm_probe.STEP_NO_REASONING, llm_probe.STEP_REASONING_LOW,
+        no_reasoning, medium, no_reasoning_model, defaults = (
+            llm_probe.STEP_NO_REASONING, llm_probe.STEP_REASONING_MEDIUM,
             llm_probe.STEP_NO_REASONING_MODEL, llm_probe.STEP_DEFAULTS)
         self.assertEqual(llm_probe.probe_steps('qwen3', None), [no_reasoning, defaults])
         self.assertEqual(llm_probe.probe_steps('qwen3', True), [no_reasoning, defaults])
         self.assertEqual(llm_probe.probe_steps('llama3', False), [no_reasoning, no_reasoning_model, defaults])
-        self.assertEqual(llm_probe.probe_steps('gpt-oss:20b', True), [no_reasoning, low, defaults])
-        self.assertEqual(llm_probe.probe_steps('openai/GPT-OSS-120b', None), [no_reasoning, low, defaults])
+        self.assertEqual(llm_probe.probe_steps('gpt-oss:20b', True), [medium, no_reasoning, defaults])
+        self.assertEqual(llm_probe.probe_steps('openai/GPT-OSS-120b', None), [medium, no_reasoning, defaults])
 
-    def test_gpt_oss_low(self) -> None:
+    def test_gpt_oss_medium(self) -> None:
+        client, calls = fake_client([None])
+        with mock.patch.dict(llm.llms, {llm.LLMApi.Fake: client}):
+            result = llm_probe.probe_model(api=llm.LLMApi.Fake, url='u', token=None, model='gpt-oss:20b')
+        self.assertEqual(result.settings, {'reasoning': 'medium', 'temperature': 0.0})
+        self.assertEqual(len(calls), 1)
+
+    def test_gpt_oss_without_medium(self) -> None:
+        # A provider which rejects reasoning_effort=medium still gets disabled reasoning
         client, calls = fake_client([unsupported(), None])
         with mock.patch.dict(llm.llms, {llm.LLMApi.Fake: client}):
             result = llm_probe.probe_model(api=llm.LLMApi.Fake, url='u', token=None, model='gpt-oss:20b')
-        self.assertEqual(result.settings, {'reasoning': 'low', 'temperature': 0.0})
+        self.assertEqual(result.settings, {'reasoning': False, 'temperature': 0.0})
 
     def test_ollama_thinking_capability(self) -> None:
         for capabilities, expected in ((['completion'], False), (['completion', 'thinking'], True), ([], None)):
