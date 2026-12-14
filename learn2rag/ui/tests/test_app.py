@@ -232,6 +232,7 @@ class TestSources:
             'oauth_client_secret': 'test_secret',
             'oauth_authorize_url': 'http://xn--e1afmkfd.xn--80akhbyknj4f/oauth/authorize',
             'oauth_access_token_url': 'http://xn--e1afmkfd.xn--80akhbyknj4f/oauth/token',
+            'user_auth_type': 'none',
         }
 
     def test_create_drupal_multiple_contenttype(self, app: Flask, client: FlaskClient) -> None:
@@ -266,6 +267,7 @@ class TestSources:
             'oauth_client_secret': '',
             'oauth_authorize_url': '',
             'oauth_access_token_url': '',
+            'user_auth_type': 'none',
         }
 
     def test_sanitize_drupal(self, app: Flask, client: FlaskClient) -> None:
@@ -303,6 +305,7 @@ class TestSources:
             'oauth_client_secret': 'test_secret',
             'oauth_authorize_url': 'http://xn--e1afmkfd.xn--80akhbyknj4f/oauth/authorize',
             'oauth_access_token_url': 'http://xn--e1afmkfd.xn--80akhbyknj4f/oauth/token',
+            'user_auth_type': 'none',
         }
 
     def test_create_mediawiki(self, app: Flask, client: FlaskClient) -> None:
@@ -383,10 +386,14 @@ class TestSources:
             'client_secret': 'test_secret',
             'tenant_id': 'test_tenant',
             'document_library_id': 'test_library',
+            'folder_path': '',
+            'folder_id': '',
+            'site_id': '',
             'recursive': True,
             'auth_with_token': True,
             'reset_token': True,
             'object_ids': ['object1', 'object2'],
+            'user_auth_type': 'none',
         }
 
 
@@ -414,10 +421,14 @@ class TestSources:
             'client_secret': 'test_secret',
             'tenant_id': 'test_tenant',
             'document_library_id': 'test_library',
+            'folder_path': '',
+            'folder_id': '',
+            'site_id': '',
             'recursive': False,
             'auth_with_token': False,
             'reset_token': False,
             'object_ids': [],
+            'user_auth_type': 'none',
         }
 
 
@@ -448,10 +459,14 @@ class TestSources:
             'client_secret': 'test_secret',
             'tenant_id': 'test_tenant',
             'document_library_id': 'test_library',
+            'folder_path': '',
+            'folder_id': '',
+            'site_id': '',
             'recursive': True,
             'auth_with_token': True,
             'reset_token': True,
             'object_ids': ['object1', 'object2'],
+            'user_auth_type': 'none',
         }
 
 

@@ -4,12 +4,48 @@
 {% block title %}AI Chat{% endblock %}
 
 
+{% macro login_form(prefix, router, name, label) %}
+    <form method="POST" action="{{ auth_prefix }}/{{ prefix }}{{ router.url_path_for('login', name=name) }}">
+      <button type="submit" class="btn btn-success">
+        {{ label }}
+      </button>
+    </form>
+{% endmacro %}
+
+
 {% block main %}
+{#
+  Every OAuth data source has a "logged in" and a "not logged in" variant (list entry and banner line),
+  marked with data-login-name and data-login-state. Only the current one is visible. When a login expires
+  while the page is open, the script at the end switches to the "not logged in" variant without a reload.
+#}
+{% set ns = namespace(any_logged_out=false) %}
+{% for prefix, router in auth_routers.items() %}
+{% for name, app in router.registered_applications().items() %}
+{% if not is_logged_in(user_auths.get(name)) %}{% set ns.any_logged_out = true %}{% endif %}
+{% endfor %}
+{% endfor %}
+
+<div id="login-notice" class="alert alert-warning{% if not ns.any_logged_out %} d-none{% endif %}" role="status">
+  {% for prefix, router in auth_routers.items() %}
+  {% for name, app in router.registered_applications().items() %}
+  <div class="d-flex justify-content-between align-items-center gap-3 my-1{% if is_logged_in(user_auths.get(name)) %} d-none{% endif %}"
+       data-login-name="{{ name }}" data-login-state="out">
+    <span>{{ login_notice.not_logged_in | format(label=app.label) }}</span>
+    {{ login_form(prefix, router, name, login_notice.log_in) }}
+  </div>
+  {% endfor %}
+  {% endfor %}
+</div>
+
 <ul class="list-group">
   {% for prefix, router in auth_routers.items() %}
   {% for name, app in router.registered_applications().items() %}
-  {% if name in user_auths %}
-  <li class="list-group-item d-flex justify-content-between align-items-center list-group-item-success">
+  {% set logged_in = is_logged_in(user_auths.get(name)) %}
+  {% if logged_in %}
+  {% set expires_in = seconds_until_expiry(user_auths.get(name)) %}
+  <li class="list-group-item d-flex justify-content-between align-items-center list-group-item-success"
+      data-login-name="{{ name }}" data-login-state="in"{% if expires_in is not none %} data-login-expires-in="{{ expires_in }}"{% endif %}>
     <span class="badge text-bg-success rounded-pill">Logged in</span>
     <span title="{{ app.url }}">
       {{ app.label }}
@@ -20,23 +56,61 @@
       </button>
     </form>
   </li>
-  {% else %}
-  <li class="list-group-item d-flex justify-content-between align-items-center list-group-item-danger">
+  {% endif %}
+  <li class="list-group-item d-flex justify-content-between align-items-center list-group-item-danger{% if logged_in %} d-none{% endif %}"
+      data-login-name="{{ name }}" data-login-state="out">
     <span class="badge text-bg-danger rounded-pill">Not logged in</span>
     <span title="{{ app.url }}">
       {{ app.label }}
     </span>
-    <form method="POST" action="{{ auth_prefix }}/{{ prefix }}{{ router.url_path_for('login', name=name) }}">
-      <button type="submit" class="btn btn-success">
-        Log in
-      </button>
-    </form>
+    {{ login_form(prefix, router, name, 'Log in') }}
   </li>
-  {% endif %}
   {% endfor %}
   {% endfor %}
 </ul>
 
 
 <div class="ratio ratio-16x9"><iframe src="chat/"></iframe></div>
+{% endblock %}
+
+
+{% block endofbody %}
+<script>
+  (function () {
+    // Remaining seconds instead of an absolute time, so a wrong browser clock does not matter
+    const logins = Array.from(document.querySelectorAll('[data-login-expires-in]')).map((element) => ({
+      name: element.dataset.loginName,
+      deadline: Date.now() + Number(element.dataset.loginExpiresIn) * 1000,
+      expired: false,
+    }));
+    if (logins.length === 0) {
+      return;
+    }
+    const notice = document.getElementById('login-notice');
+
+    function expire(name) {
+      document.querySelectorAll('[data-login-name][data-login-state]').forEach((element) => {
+        if (element.dataset.loginName === name) {
+          element.classList.toggle('d-none', element.dataset.loginState === 'in');
+        }
+      });
+      notice.classList.toggle('d-none', !notice.querySelector('[data-login-state="out"]:not(.d-none)'));
+    }
+
+    function check() {
+      const now = Date.now();
+      logins.forEach((login) => {
+        if (!login.expired && now >= login.deadline) {
+          login.expired = true;
+          expire(login.name);
+        }
+      });
+    }
+
+    logins.forEach((login) => setTimeout(check, Math.max(0, login.deadline - Date.now()) + 100));
+    // Timers can be late after standby, so also check regularly and when returning to the tab
+    setInterval(check, 30000);
+    document.addEventListener('visibilitychange', check);
+  })();
+</script>
 {% endblock %}

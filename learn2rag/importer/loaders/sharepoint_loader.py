@@ -135,12 +135,20 @@ def _parse_file(file_path: Path, original_item: Any, loader_id: str = "N/A") -> 
             docs = loader.load()
         except Exception as e_text:
             logger.warning(f"TextLoader fallback also failed: {e_text}")
-            # Fallback: Create empty document with error info so we know something is missing
+            # Fallback: Create empty document with error info so we know something is missing.
+            # It needs the same metadata as normal documents, so that search can assign it to
+            # its data source and authorization filter.
             return [Document(
-                page_content="", 
+                page_content="",
                 metadata={
-                    "source": original_item.web_url, 
-                    "name": original_item.name, 
+                    "source": original_item.web_url,
+                    "document_id": original_item.object_id,
+                    "name": original_item.name,
+                    "created": str(original_item.created),
+                    "modified": str(original_item.modified),
+                    "loader": "SharePointLoader",
+                    "loader_id": loader_id,
+                    "content_hash": file_hash,
                     "error": str(e_unstructured)
                 }
             )]

@@ -1,10 +1,12 @@
 # Changelog
 ## [Unreleased]
 ### Added
+- `CHAT.session-secret` in `config.yml` (environment variable `USERUI_SESSION_SECRET`): key that signs the session cookie of the chat; without it a random key is generated at each start
 - `fusion_weights` and optional `rrf_k` in `opt_config.json` to weight the original question against subqueries and keywords; invalid values fall back to their default with a warning
 - `max_search_rounds` in `opt_config.json` (default 3): authorized search searches again if fewer than `top_k` results are authorized
 
 ### Fixed
+- **BREAKING:** the session cookie of the chat was signed with a fixed key, so logins could be forged; existing logins are invalid after the update
 - authorized search no longer repeats the rewrite LLM calls and the embeddings when too few results are authorized
 - authorized search checks each document at most once per request
 

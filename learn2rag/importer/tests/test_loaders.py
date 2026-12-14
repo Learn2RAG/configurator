@@ -1271,3 +1271,29 @@ class DrupalLoaderUnitTestCase(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_config_entry(entry)
         self.assertTrue(validate_config_entry({**entry, **self.OAUTH_ENTRY}))
+
+
+class SharepointFallbackMetadataTestCase(unittest.TestCase):
+    """A SharePoint file that cannot be parsed still gets the metadata of its data source."""
+
+    def test_unparseable_file_keeps_loader_id_and_document_id(self) -> None:
+        from ..loaders.sharepoint_loader import _parse_file
+
+        item = MagicMock()
+        item.web_url = "https://tenant.sharepoint.com/sites/s/broken.docx"
+        item.object_id = "item-42"
+        item.name = "broken.docx"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "broken.docx"
+            path.write_bytes(b"not a docx")
+            with patch("learn2rag.importer.loaders.sharepoint_loader.UnstructuredFileLoader",
+                       side_effect=RuntimeError("cannot parse")):
+                docs = _parse_file(path, item, loader_id="sp_test")
+
+        self.assertEqual(len(docs), 1)
+        metadata = docs[0].metadata
+        self.assertEqual(metadata["loader_id"], "sp_test")
+        self.assertEqual(metadata["document_id"], "item-42")
+        self.assertEqual(metadata["loader"], "SharePointLoader")
+        self.assertIn("content_hash", metadata)
+        self.assertIn("cannot parse", metadata["error"])

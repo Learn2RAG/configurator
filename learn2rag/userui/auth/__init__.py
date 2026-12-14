@@ -9,7 +9,7 @@ from .utils import AuthRouter
 logger = logging.getLogger(__name__)
 
 
-def build_router(import_config: Mapping[str, Any], login_handler: Callable[[Request, str, str], None], logout_handler: Callable[[Request, str], None]) -> AuthRouter:
+def build_router(import_config: Mapping[str, Any], login_handler: Callable[[Request, str, dict[str, Any]], None], logout_handler: Callable[[Request, str], None]) -> AuthRouter:
     router = AuthRouter()
 
     '''

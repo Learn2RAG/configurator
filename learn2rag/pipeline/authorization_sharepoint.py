@@ -1,14 +1,38 @@
 import logging
-from typing import Any, List, Mapping, Set
+from typing import Any, AsyncIterator, Iterable, List, Mapping, Optional, Set
 
 from azure.identity import ClientSecretCredential
 from msgraph import GraphServiceClient # type: ignore[attr-defined]
 from msgraph.generated.drives.item.drive_item_request_builder import DriveItemRequestBuilder
+from msgraph.generated.models.permission import Permission
 from msgraph.generated.models.share_point_identity_set import SharePointIdentitySet
 
 from learn2rag.pipeline.authorization_filter import AuthorizationFilter
+from learn2rag.utils.user_auth import is_logged_in
 
 logger = logging.getLogger(__name__)
+
+
+async def _iterate_pages(request_builder: Any, description: str) -> AsyncIterator[Any]:
+    """Yield the items of all pages of a Graph collection, following ``odata_next_link``.
+
+    An error on the first page is raised. An error on a later page is logged as a warning and
+    ends the iteration with the items read so far: the filter only knows grants, so missing
+    items can only hide documents, never show them.
+    """
+    response = await request_builder.get()
+    while response is not None:
+        for item in response.value or []:
+            yield item
+        next_link = response.odata_next_link
+        if not next_link:
+            return
+        try:
+            response = await request_builder.with_url(next_link).get()
+        except Exception as e:
+            logger.warning('Could not read a further page of %s, continuing with the pages read so far: %s',
+                           description, e)
+            return
 
 
 class SharepointAuthorizationFilter(AuthorizationFilter):
@@ -54,20 +78,16 @@ class SharepointAuthorizationFilter(AuthorizationFilter):
         return self.graph_client.drives.by_drive_id(self.document_library_id)
 
     async def _get_groups(self, user_id: str) -> List[str]:
-        groups = await self.graph_client.users.by_user_id(user_id).transitive_member_of.get()   
-        if groups == None or groups.value == None:
-            return []
-        return [group.id for group in groups.value if group.id]
-    
+        builder = self.graph_client.users.by_user_id(user_id).transitive_member_of
+        return [group.id async for group in _iterate_pages(builder, f'the groups of user {user_id}') if group.id]
+
     async def _get_owned_groups(self, user_id: str) -> List[str]:
-        groups = await self.graph_client.users.by_user_id(user_id).owned_objects.graph_group.get()
-        if groups == None or groups.value == None:
-            return []
-        return [group.id for group in groups.value if group.id]
+        builder = self.graph_client.users.by_user_id(user_id).owned_objects.graph_group
+        return [group.id async for group in _iterate_pages(builder, f'the owned groups of user {user_id}') if group.id]
 
     @staticmethod
     def _is_owner_permission(permission: SharePointIdentitySet) -> bool:
-        
+
         site_user = permission.site_user
         if site_user is None:
             return False
@@ -75,6 +95,38 @@ class SharepointAuthorizationFilter(AuthorizationFilter):
         if group is None:
             return False
         return site_user.login_name == f"c:0o.c|federateddirectoryclaimprovider|{group.id}_o"
+
+    @staticmethod
+    def _granted_identities(permission: Permission) -> Iterable[SharePointIdentitySet]:
+        """Return the identities a permission grants access to.
+
+        Sharing links only count if they are limited to specific people (``scope == 'users'``).
+        Links for the whole organization or for anyone mean "whoever has the link", so they grant nothing here.
+        """
+        identities: List[SharePointIdentitySet] = []
+        if permission.link is not None:
+            if permission.link.scope != 'users':
+                return identities
+            identities += permission.granted_to_identities_v2 or []
+        if permission.granted_to_v2 is not None:
+            identities.append(permission.granted_to_v2)
+        return identities
+
+    @staticmethod
+    def _identity_grants_access(
+            identity: SharePointIdentitySet,
+            user_id: str,
+            group_ids: List[str],
+            owned_group_ids: List[str],
+    ) -> bool:
+        if identity.user is not None and identity.user.id == user_id:
+            return True
+        group = identity.group
+        if group is not None:
+            if SharepointAuthorizationFilter._is_owner_permission(identity):
+                return group.id in owned_group_ids
+            return group.id in group_ids
+        return False
 
     @staticmethod
     async def _user_has_access(
@@ -88,7 +140,7 @@ class SharepointAuthorizationFilter(AuthorizationFilter):
         Check if a user has access to a specific file.
 
         Args:
-            user_id: User identifier (email)
+            user_id: Object ID of the user in Entra
             document_id: The id of the drive item in sharepoint
             drive: SharePoint drive object
 
@@ -101,47 +153,42 @@ class SharepointAuthorizationFilter(AuthorizationFilter):
             if not item:
                 return False
 
-            # Get permissions for the file
-            permissions = await item.permissions.get()
-
-            # Check if the user has access through any permission
-            if permissions != None and permissions.value != None:
-                for permission in permissions.value:
-                    v2 = permission.granted_to_v2
-                    if v2 is None:
-                        continue
-                    if v2.user is not None and v2.user.id == user_id:
+            # Check if the user has access through any permission of any page
+            async for permission in _iterate_pages(item.permissions, f'the permissions of document {document_id}'):
+                for identity in SharepointAuthorizationFilter._granted_identities(permission):
+                    if SharepointAuthorizationFilter._identity_grants_access(
+                            identity, user_id, group_ids, owned_group_ids):
                         return True
-                    if v2.group is not None:
-                        group = v2.group
-                        if SharepointAuthorizationFilter._is_owner_permission(v2):
-                            if owned_group_ids.__contains__(group.id):
-                                return True
-                        else:
-                            if group_ids.__contains__(group.id):
-                                return True
             return False
-        except Exception:
+        except Exception as e:
+            logger.warning('Could not read the permissions of document %s, treating it as not authorized: %s',
+                           document_id, e)
             return False
 
-    async def filter_documents(self, user: str, documents: Mapping[str, Any]) -> Set[str]:
+    async def filter_documents(self, user_auth: Any, documents: Mapping[str, Any]) -> Set[str]:
         """
         Filter document IDs based on SharePoint permissions.
 
         Args:
-            user: User identifier (email)
-            document_ids: List of document IDs (file paths) to filter
+            user_auth: the ``user_auths`` session entry of this data source, ``{'oid': ..., 'expires_at': ...}``
+            documents: documents by their SharePoint item ID
 
         Returns:
-            List of authorized document IDs
+            Set of authorized document IDs
         """
+        user_id: Optional[str] = user_auth.get('oid') if is_logged_in(user_auth) else None
+        if not user_id:
+            logger.debug('User is not logged in at loader %s, treating %s documents as not authorized',
+                         self.loader_id, len(documents))
+            return set()
+
         try:
             drive = self._get_drive()
-            member_group_ids = await self._get_groups(user)
-            owned_group_ids = await self._get_owned_groups(user)
+            member_group_ids = await self._get_groups(user_id)
+            owned_group_ids = await self._get_owned_groups(user_id)
             authorized_ids = []
             for doc_id in documents:
-                is_authorized = await self._user_has_access(user, doc_id, drive, member_group_ids, owned_group_ids)
+                is_authorized = await self._user_has_access(user_id, doc_id, drive, member_group_ids, owned_group_ids)
                 if is_authorized:
                     authorized_ids.append(doc_id)
 
@@ -149,5 +196,5 @@ class SharepointAuthorizationFilter(AuthorizationFilter):
         except Exception as e:
             logger.warning(
                 "Could not authorize user %s for loader %s, treating %s documents as not authorized: %s",
-                user, self.loader_id, len(documents), e)
+                user_id, self.loader_id, len(documents), e)
             return set()

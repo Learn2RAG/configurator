@@ -352,6 +352,36 @@ Loads documents from a SharePoint document library using App-Only authentication
 | `recursive` | no | `"True"` to include subfolders (default `"False"`) |
 | `auth_with_token` | no | Use cached token instead of client credentials (default `"False"`) |
 | `reset_token` | no | Force re-authentication and discard cached token (default `"False"`) |
+| `user_auth_type` | no | `"oauth"`: users only get content from documents they may open in SharePoint (see below); `"none"` (default): all users get all documents |
+
+**Access control (`user_auth_type: "oauth"`):**
+
+Users log in with their Microsoft account in the chat. The login uses the same app registration
+(`client_id`, `client_secret`) and `tenant_id` as the import. `site_id` is required, and `tenant_id`
+must be a concrete tenant (GUID or domain such as `contoso.onmicrosoft.com`, not `common`). For each
+chat request the permissions are checked with the app token, so the app additionally needs the
+application permissions `Files.Read.All` and `Directory.Read.All`.
+
+Set up in Entra (Microsoft Entra admin center → *App registrations* → the app):
+
+1. *Authentication* → *Add a platform* → *Web*, redirect URI:
+   `<public URL of the chat>/auth/oauth/callback`, e.g. `https://l2r.example.com/auth/oauth/callback`.
+   - Entra only accepts `http://` for `localhost`, so outside of development the chat needs HTTPS
+     (`TLS` in `config.yml` or a proxy).
+   - Behind a proxy, set `CHAT.forwarded-allow-ips` in `config.yml`, otherwise the chat builds the
+     redirect URI with its internal address. A path prefix (e.g. `https://example.com/learn2rag/`) is
+     not supported.
+   - Further redirect URIs can be added, e.g. `http://localhost:9001/auth/oauth/callback` for development.
+2. *API permissions* → *Add a permission* → *Microsoft Graph* → *Delegated permissions* → `User.Read`.
+   Grant admin consent if the tenant requires it.
+
+If the redirect URI does not match, Microsoft shows the error `AADSTS50011` with the redirect URI the
+chat sent. Enter exactly this value in Entra. The same value is the `redirect_uri` parameter in the
+address of the Microsoft login page.
+
+Limitations: SharePoint groups (`siteGroup`, e.g. the visitors group), "People in your organization"
+and "Anyone" links do not grant access in the chat. A login is valid for about one hour; afterwards the
+chat shows "Not logged in" and the user logs in again.
 
 **Example output entry:**
 

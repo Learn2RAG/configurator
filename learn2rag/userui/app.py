@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Any
 import logging
 import os
 import secrets
@@ -11,15 +12,39 @@ from pydantic import BaseModel
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import auth, chat
-from .ai_notice import ai_notice, select_language
+from .ai_notice import ai_notice, login_notice, select_language
 from .constants import SESSION_USER_AUTHS
 from ..bootstrap import setup_fastapi as learn2rag_bootstrap_setup
 from ..pipeline import api
 from ..pipeline.config import importer_config
 from ..utils.starlette import BasicAuthMiddleware, PrefixRewriteMiddleware
+from ..utils.user_auth import is_logged_in, seconds_until_expiry
 
 # Answers without login, so the pipeline's healthcheck works when basic auth is on
 HEALTH_PATH = '/health'
+
+SESSION_SECRET_ENV = 'USERUI_SESSION_SECRET'
+
+logger = logging.getLogger(__name__)
+
+
+def session_secret_key(configured: str | None = None) -> str:
+    """Return the key that signs the session cookie.
+
+    It comes from ``configured`` or the environment variable ``USERUI_SESSION_SECRET``. Without one, a random
+    key is generated, so users have to log in again after a restart.
+    """
+    key = configured or os.environ.get(SESSION_SECRET_ENV)
+    if key:
+        return key
+    logger.warning('No session secret configured (%s), using a random key: logins do not survive a restart',
+                   SESSION_SECRET_ENV)
+    return secrets.token_urlsafe(32)
+
+
+def add_session_middleware(app: FastAPI, session_secret: str | None = None) -> None:
+    """Add the session, required by the OAuth library; the signature makes the logins in it unforgeable."""
+    app.add_middleware(SessionMiddleware, secret_key=session_secret_key(session_secret))
 
 
 class TestResponse(BaseModel):
@@ -35,15 +60,14 @@ def build_app(
 ) -> FastAPI:
     app = FastAPI()
 
-    # required by oauth library; without a stored secret, sessions end when the process restarts
-    app.add_middleware(SessionMiddleware, secret_key=session_secret or secrets.token_urlsafe(32))
+    add_session_middleware(app, session_secret)
 
     auth_prefix = '/auth'
     # Always reassign the top-level key: Starlette only re-sends the session cookie
     # when a top-level key changes, so mutating the nested dict would be lost.
-    def login_handler(request: Request, name: str, token: str) -> None:
+    def login_handler(request: Request, name: str, entry: dict[str, Any]) -> None:
         user_auths = dict(request.session.get(SESSION_USER_AUTHS, {}))
-        user_auths[name] = {'token': token}
+        user_auths[name] = entry
         request.session[SESSION_USER_AUTHS] = user_auths
     def logout_handler(request: Request, name: str) -> None:
         user_auths = dict(request.session.get(SESSION_USER_AUTHS, {}))
@@ -86,6 +110,9 @@ def build_app(
         return templates.TemplateResponse(request, 'index.html', context={
             'html_lang': language,
             'ai_notice': ai_notice(language),
+            'login_notice': login_notice(language),
+            'is_logged_in': is_logged_in,
+            'seconds_until_expiry': seconds_until_expiry,
             'auth_prefix': auth_prefix,
             'auth_routers': auth_router.auth_routers,
             'user_auths': request.session.get(SESSION_USER_AUTHS, {}),

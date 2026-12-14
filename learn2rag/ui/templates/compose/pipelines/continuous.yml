@@ -178,6 +178,7 @@ services:
       - '{{storage_path}}/session_secret'
     environment:
       LEARN2RAG_PATH: '{{learn2rag_path}}'
+      USERUI_SESSION_SECRET: '{{ config.get("CHAT", {}).get("session-secret", "") }}'
       QDRANT_LOCATION: '{{ pipeline.qdrant_location or "http://localhost:" ~ ports.qdrant_http }}'
       QDRANT_PATH: '{{ pipeline.qdrant_path }}'
       QDRANT__SERVICE__API_KEY: '{{qdrant_api_key}}'
