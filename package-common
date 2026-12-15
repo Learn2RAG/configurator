@@ -1,6 +1,8 @@
 #!/bin/bash
 set -eu
 
+rustup target add "$CARGO_BUILD_TARGET"
+
 BUNDLE_NAME=learn2rag-$(echo $CARGO_BUILD_TARGET |cut -d '-' -f 3)
 
 ./build-python
