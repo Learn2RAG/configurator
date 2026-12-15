@@ -201,6 +201,7 @@ dependencies = [
     "smac==2.4.0",
     "bert-score==0.3.13",
     "scikit-learn==1.8.0",
+    "mcp>=1.30.0",
 ]
 description = ""
 license = "MIT"

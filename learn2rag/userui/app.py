@@ -13,6 +13,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from . import auth, chat
 from .ai_notice import ai_notice, select_language
 from .constants import SESSION_USER_AUTHS
+from .mcp import build_app as build_mcp_app
 from ..bootstrap import setup_fastapi as learn2rag_bootstrap_setup
 from ..pipeline import api
 from ..pipeline.config import importer_config
@@ -57,6 +58,9 @@ def build_app(
 
     api_prefix = '/api'
     app.mount(api_prefix, api.build_app())
+
+    mcp_prefix = '/mcp'
+    app.mount(mcp_prefix, build_mcp_app())
 
     chat_prefix = '/chat'
     # llama.cpp UI always uses a relative path
