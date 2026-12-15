@@ -21,6 +21,8 @@ export PYAPP_DISTRIBUTION_EMBED=true
 export PYAPP_FULL_ISOLATION=false
 export PYAPP_EXPOSE_ALL_COMMANDS=true
 
+export CROSS_CONTAINER_ENGINE=podman
+
 echo "Clearing Cargo cache..."
 (cd pyapp && cross clean)
 
