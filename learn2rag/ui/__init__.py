@@ -708,7 +708,8 @@ def main(config: dict[str, Any]) -> None:
 
     protocol = 'https' if use_https else 'http'
     url = f"{protocol}://localhost:{port}"
-    open_web_browser(url)
+    if ui_config.get('open_web_browser', True):
+        open_web_browser(url)
     logging.info('*' * 60)
     logging.info('Learn2RAG: ' + url)
     logging.info('*' * 60)
