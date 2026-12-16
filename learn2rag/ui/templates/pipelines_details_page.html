@@ -6,6 +6,38 @@
 </form>
 {% endmacro %}
 
+{% macro source_status_class(run) -%}
+{% if run['status'] == 'success' -%}
+success
+{% elif run['status'] == 'failed' -%}
+danger
+{% elif run['status'] == 'skipped' -%}
+warning
+{% elif run['status'] == 'running' -%}
+primary
+{% else -%}
+secondary
+{% endif -%}
+{% endmacro %}
+
+{% macro source_status_indicator(run) %}
+<span title="{{ run['status'] }}">
+{% if run['status'] == 'success' %}
+✅
+{% elif run['status'] == 'failed' %}
+❌
+{% elif run['status'] == 'skipped' %}
+⏩
+{% elif run['status'] == 'running' %}
+{% if projects[name] and projects[name].running and projects[name].content.name in ['import', 'continuous'] %}
+<div class="spinner-border spinner-border-sm text-primary" style="animation-duration: 2s;"></div>
+{% endif %}
+{% else %}
+❔
+{% endif %}
+</span>
+{% endmacro %}
+
 {% extends 'base.html' %}
 
 {% block header %}
@@ -94,32 +126,58 @@
 <h2>{{pgettext('header', 'Sources')}}</h2>
 <section>
   <table class="table" id="pipeline_details_sources_list" hx-swap-oob="true">
-    <tr>
-      <th scope="col">{{pgettext('column_heading', 'Label')}}</th>
-      <th scope="col">{{pgettext('column_heading', 'Last successful import')}}</th>
-      <th scope="col">{{pgettext('column_heading', 'Consecutive failures')}}</th>
-    </tr>
-    {% for source in pipeline.sources %}
-    <tr
-      class="
-             {% if import_state.get_consecutive_failures(source) == 0 %}
-             {% if import_state.get_last_import_time(source) %}
-             table-success
-             {% endif %}
-             {% else %}
-             table-danger
-             {% endif %}
-             "
-      >
-      <th>{{ sources[source].label }}</th>
-      <td>
-        {{ import_state.get_last_import_time(source) }}
-      </td>
-      <td>
-        {{ import_state.get_consecutive_failures(source) }}
-      </td>
-    </tr>
-    {% endfor %}
+    <thead>
+      <tr>
+        <th scope="col" rowspan="2"></th>
+        <th scope="col" rowspan="2">{{pgettext('column_heading', 'Label')}}</th>
+        <th scope="col" colspan="5">{{pgettext('column_heading', 'Documents')}}</th>
+        <th scope="col" rowspan="2">{{pgettext('column_heading', 'Last successful import')}}</th>
+        <th scope="col" rowspan="2">{{pgettext('column_heading', 'Duration')}}</th>
+        <th scope="col" rowspan="2" title="{{pgettext('column_title', 'Consecutive failures')}}">❌</th>
+      </tr>
+      <tr>
+        <th scope="col">{{pgettext('column_heading_documents', 'total')}}</th>
+        <th scope="col">{{pgettext('column_heading_documents', 'added')}}</th>
+        <th scope="col">{{pgettext('column_heading_documents', 'changed')}}</th>
+        <th scope="col">{{pgettext('column_heading_documents', 'deleted')}}</th>
+        <th scope="col">{{pgettext('column_heading_documents', 'unchanged')}}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for source in pipeline.sources %}
+      {% set last_successful_run = import_state.get_last_successful_run(source) %}
+      {% set last_run = import_state.get_last_run(source) %}
+      {% set last_successful_import_time = import_state.get_last_import_time(source) %}
+      {% set last_successful_import_duration = last_successful_run.duration_seconds %}
+      <tr
+        class="table-{{ source_status_class(last_run) }}">
+        <td class="text-center">{{ source_status_indicator(last_run) }}</td>
+        <th>{{ sources[source].label }}</th>
+        <td>{{ import_state.get_document_count(source) or '' }}</td>
+        <td>{{ last_run['added'] }}</td>
+        <td>{{ last_run['changed'] }}</td>
+        <td>{{ last_run['deleted'] }}</td>
+        <td>{{ last_run['unchanged'] }}</td>
+        <td>
+          {% if last_successful_import_time %}
+          <time
+            datetime="{{ last_successful_import_time }}"
+            >{{ last_successful_import_time | datetimeformat }}</time>
+          {% endif %}
+        </td>
+        <td>
+          {% if last_successful_import_duration %}
+          <time
+            datetime="PT{{ last_successful_import_duration | round | int }}S"
+            >{{ last_successful_import_duration | timedeltaformat }}</time>
+          {% endif %}
+        </td>
+        <td class="text-danger">
+          {{ import_state.get_consecutive_failures(source) or '' }}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
   </table>
 </section>
 
