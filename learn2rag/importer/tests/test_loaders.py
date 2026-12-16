@@ -1297,3 +1297,58 @@ class SharepointFallbackMetadataTestCase(unittest.TestCase):
         self.assertEqual(metadata["loader"], "SharePointLoader")
         self.assertIn("content_hash", metadata)
         self.assertIn("cannot parse", metadata["error"])
+
+
+class SharepointFolderPathTestCase(unittest.TestCase):
+    """``folder_path`` selects the folder the SharePoint import starts from."""
+
+    @staticmethod
+    def _folder(name: str, object_id: str, children: list) -> MagicMock:
+        folder = MagicMock(is_folder=True, is_file=False, object_id=object_id)
+        folder.name = name
+        folder.get_items.return_value = children
+        return folder
+
+    def _drive(self) -> MagicMock:
+        nested = self._folder("Nested", "folder-nested", [])
+        party = self._folder("Weihnachtsfeier", "folder-party", [nested])
+        root = self._folder("root", "folder-root", [MagicMock(is_folder=False, name="file.docx"), party])
+        drive = MagicMock()
+        drive.get_root_folder.return_value = root
+        return drive
+
+    def test_resolves_path_to_folder_id(self) -> None:
+        from ..loaders.sharepoint_loader import _resolve_folder_id
+
+        drive = self._drive()
+        self.assertEqual(_resolve_folder_id(drive, folder_path="Weihnachtsfeier"), "folder-party")
+        self.assertEqual(_resolve_folder_id(drive, folder_path="/Weihnachtsfeier/Nested/"), "folder-nested")
+
+    def test_folder_id_wins_and_empty_means_root(self) -> None:
+        from ..loaders.sharepoint_loader import _resolve_folder_id
+
+        drive = self._drive()
+        self.assertEqual(_resolve_folder_id(drive, folder_path="Weihnachtsfeier", folder_id="given"), "given")
+        self.assertIsNone(_resolve_folder_id(drive, folder_path="", folder_id=""))
+        drive.get_root_folder.assert_not_called()
+
+    def test_unknown_path_raises(self) -> None:
+        from ..loaders.sharepoint_loader import LoaderAccessError, _resolve_folder_id
+
+        with self.assertRaises(LoaderAccessError):
+            _resolve_folder_id(self._drive(), folder_path="Missing")
+
+    def test_load_starts_at_folder_path(self) -> None:
+        from ..loaders import sharepoint_loader
+
+        drive = self._drive()
+        account = MagicMock(is_authenticated=True)
+        account.sharepoint.return_value.get_site.return_value.get_document_library.return_value = drive
+        with patch.object(sharepoint_loader, "Account", return_value=account), \
+                patch.object(sharepoint_loader, "_authenticate_directly_with_o365"), \
+                patch.object(sharepoint_loader, "_load_items_manual_traversal", return_value=[]) as traversal:
+            sharepoint_loader.load_from_sharepoint(
+                client_id="c", client_secret="s", document_library_id="lib", folder_path="Weihnachtsfeier",
+                auth_with_token=False, tenant_id="tenant", site_id="site")
+
+        self.assertEqual(traversal.call_args.kwargs["folder_id"], "folder-party")

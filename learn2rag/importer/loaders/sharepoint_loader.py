@@ -256,6 +256,26 @@ def _list_available_drives(account: Account, search_term: Optional[str] = None) 
     except Exception as e:
         logger.error(f"Error while listing available drives: {e}")
 
+def _resolve_folder_id(drive: Any, folder_path: Optional[str] = None, folder_id: Optional[str] = None) -> Optional[str]:
+    """Return the ID of the folder to start from.
+
+    ``folder_id`` takes precedence over ``folder_path``. Without both, ``None`` means the root of the drive.
+
+    Raises:
+        LoaderAccessError: if a part of ``folder_path`` does not exist.
+    """
+    if folder_id or not folder_path:
+        return folder_id or None
+    folder = drive.get_root_folder()
+    for part in folder_path.strip("/").split("/"):
+        found = next((child for child in folder.get_items() if child.is_folder and child.name == part), None)
+        if found is None:
+            logger.warning(f"SharePoint folder part '{part}' of '{folder_path}' not found")
+            raise LoaderAccessError(f"SharePoint folder path '{folder_path}' could not be resolved.")
+        folder = found
+    return str(folder.object_id)
+
+
 def _load_items_manual_traversal(drive: Any, folder_id: Optional[str] = None, recursive: bool = True, loader_id: str = "N/A", since: Optional[datetime] = None, progress: Optional["ImportProgress"] = None, progress_source: Optional[str] = None) -> List[Document]:
     """
     Internal helper to manually traverse and load items into Document objects.
@@ -467,23 +487,7 @@ def get_all_sharepoint_document_ids(
             logger.error(f"get_all_sharepoint_document_ids: Drive not found: {document_library_id}")
             raise LoaderAccessError(f"SharePoint document library '{document_library_id}' could not be accessed.")
 
-        # Optionaler Unterordner-Start
-        effective_folder_id = folder_id
-        if folder_path and not folder_id:
-            root = drive.get_root_folder()
-            for part in folder_path.strip("/").split("/"):
-                found = None
-                for child in root.get_items():
-                    if child.is_folder and child.name == part:
-                        found = child
-                        break
-                if found:
-                    root = found
-                else:
-                    logger.warning(f"get_all_sharepoint_document_ids: folder part '{part}' not found")
-                    raise LoaderAccessError(f"SharePoint folder path '{folder_path}' could not be resolved.")
-            effective_folder_id = root.object_id
-
+        effective_folder_id = _resolve_folder_id(drive, folder_path=folder_path, folder_id=folder_id)
         return _list_items_web_urls(drive, folder_id=effective_folder_id, recursive=recursive)
 
     except Exception as e:
@@ -565,9 +569,9 @@ def load_from_sharepoint(client_id: str, client_secret: str, document_library_id
         logger.info(f"Successfully connected to Library: {drive.name}")
         progress_source = folder_path or drive.name or document_library_id
         
-        # Load documents using internal helper function
-        # Use folder_id if provided, otherwise use Root of the Drive
-        loaded_docs = _load_items_manual_traversal(drive, folder_id=folder_id, recursive=recursive, loader_id=loader_id, since=since, progress=progress, progress_source=progress_source)
+        # Start at folder_id, else at folder_path, else at the root of the drive
+        effective_folder_id = _resolve_folder_id(drive, folder_path=folder_path, folder_id=folder_id)
+        loaded_docs = _load_items_manual_traversal(drive, folder_id=effective_folder_id, recursive=recursive, loader_id=loader_id, since=since, progress=progress, progress_source=progress_source)
         
         logger.info(f"Found {len(loaded_docs)} documents.")
         if progress is not None:
