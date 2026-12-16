@@ -38,5 +38,4 @@ def login_notice(language: str) -> dict[str, str]:
     return {
         # TRANSLATORS: %(label)s is the name of a data source, e.g. SharePoint
         'not_logged_in': _('You are not logged in at “%(label)s”. Content from it is missing in the answers.'),
-        'log_in': _('Log in'),
     }

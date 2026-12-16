@@ -29,10 +29,10 @@
 <div id="login-notice" class="alert alert-warning{% if not ns.any_logged_out %} d-none{% endif %}" role="status">
   {% for prefix, router in auth_routers.items() %}
   {% for name, app in router.registered_applications().items() %}
-  <div class="d-flex justify-content-between align-items-center gap-3 my-1{% if is_logged_in(user_auths.get(name)) %} d-none{% endif %}"
+  {# No login button here: logging in happens in the list of data sources below #}
+  <div class="my-1{% if is_logged_in(user_auths.get(name)) %} d-none{% endif %}"
        data-login-name="{{ name }}" data-login-state="out">
     <span>{{ login_notice.not_logged_in | format(label=app.label) }}</span>
-    {{ login_form(prefix, router, name, login_notice.log_in) }}
   </div>
   {% endfor %}
   {% endfor %}
