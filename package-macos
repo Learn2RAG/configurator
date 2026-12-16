@@ -144,8 +144,8 @@ PYTHON
     ./services/ollama/bin/ollama --version
     ./services/qdrant/qdrant --version
 )
-# Created by the logging configuration
-rm -f "$TEST_DIR/error.log"
+# Created by the test
+rm -f "$TEST_DIR/error.log" "$TEST_DIR/compose.db"
 mv "$TEST_DIR" "$BUNDLE"
 
 echo ">>> Creating the archive..."

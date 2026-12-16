@@ -13,6 +13,8 @@ import re
 
 import numpy as np
 from sentence_transformers import SentenceTransformer
+
+from learn2rag.utils import torch_device
 from ConfigSpace import ConfigurationSpace, Integer, Categorical, ForbiddenGreaterThanRelation
 from smac import HyperparameterOptimizationFacade, Scenario
 
@@ -77,7 +79,7 @@ PROMPT_MAP = {
     ),
 }
 
-encoder = SentenceTransformer("all-MiniLM-L6-v2")
+encoder = SentenceTransformer("all-MiniLM-L6-v2", device=torch_device())
 
 
 def call_llm(prompt, max_tokens=512):
