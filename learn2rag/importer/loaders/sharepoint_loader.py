@@ -468,21 +468,18 @@ def get_all_sharepoint_document_ids(
             logger.error("get_all_sharepoint_document_ids: No valid authentication method available.")
             raise LoaderAccessError("SharePointLoader could not authenticate using the provided client credentials.")
 
-    account = Account((client_id, client_secret), token_backend=token_backend)
+    account = Account((client_id, client_secret), auth_flow_type='credentials', tenant_id=tenant_id,
+                      token_backend=token_backend)
 
     if not account.is_authenticated:
         logger.error("get_all_sharepoint_document_ids: Authentication failed.")
         raise LoaderAccessError("SharePointLoader authentication failed.")
 
     try:
-        if site_id:
-            sp = account.sharepoint()
-            site = sp.get_site(site_id)
-            storage = site.storage
-        else:
-            storage = account.storage()
-
-        drive = storage.get_drive(document_library_id)
+        # Same way to the library as in load_from_sharepoint
+        sharepoint = account.sharepoint()
+        site = sharepoint.get_site(site_id) if site_id else sharepoint.get_root_site()
+        drive = site.get_document_library(document_library_id)
         if drive is None:
             logger.error(f"get_all_sharepoint_document_ids: Drive not found: {document_library_id}")
             raise LoaderAccessError(f"SharePoint document library '{document_library_id}' could not be accessed.")

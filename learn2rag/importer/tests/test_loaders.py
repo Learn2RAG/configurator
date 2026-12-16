@@ -1352,3 +1352,29 @@ class SharepointFolderPathTestCase(unittest.TestCase):
                 auth_with_token=False, tenant_id="tenant", site_id="site")
 
         self.assertEqual(traversal.call_args.kwargs["folder_id"], "folder-party")
+
+
+class SharepointDocumentIdsTestCase(unittest.TestCase):
+    """The delta import lists the current documents through the same library as the full load."""
+
+    def test_lists_documents_of_the_library_of_the_site(self) -> None:
+        from O365.sharepoint import Site
+        from ..loaders import sharepoint_loader
+
+        drive = SharepointFolderPathTestCase()._drive()
+        # A real O365 Site has no 'storage' attribute, the spec makes the mock behave the same
+        site = MagicMock(spec=Site)
+        site.get_document_library.return_value = drive
+        account = MagicMock(is_authenticated=True)
+        account.sharepoint.return_value.get_site.return_value = site
+        with patch.object(sharepoint_loader, "Account", return_value=account), \
+                patch.object(sharepoint_loader, "_authenticate_directly_with_o365"), \
+                patch.object(sharepoint_loader, "_list_items_web_urls", return_value=["url"]) as list_urls:
+            urls = sharepoint_loader.get_all_sharepoint_document_ids(
+                client_id="c", client_secret="s", document_library_id="lib", folder_path="Weihnachtsfeier",
+                auth_with_token=False, tenant_id="tenant", site_id="site")
+
+        self.assertEqual(urls, ["url"])
+        account.sharepoint.return_value.get_site.assert_called_once_with("site")
+        site.get_document_library.assert_called_once_with("lib")
+        self.assertEqual(list_urls.call_args.kwargs["folder_id"], "folder-party")
