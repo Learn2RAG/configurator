@@ -15,6 +15,8 @@ USER = 'user-oid'
 OTHER_USER = 'other-oid'
 MEMBER_GROUP = 'member-group'
 OWNER_GROUP = 'owner-group'
+SITE_GROUP = 'site-m365-group'
+SITE_NAME = 'DEV-AI-LEARN2RAG'
 
 
 def _page(values: List[Any], next_link: str | None = None) -> MagicMock:
@@ -81,6 +83,15 @@ def _owner_permission(group_id: str) -> Permission:
     ))
 
 
+def _site_group_permission(group_id: str, name: str) -> Permission:
+    return Permission(granted_to_v2=SharePointIdentitySet(
+        site_group=SharePointIdentity(id=group_id, display_name=name, login_name=name)))
+
+
+def _members_permission() -> Permission:
+    return _site_group_permission('5', f'Mitglieder von {SITE_NAME}')
+
+
 def _link_permission(scope: str, user_id: str) -> Permission:
     return Permission(
         link=SharingLink(scope=scope),
@@ -92,7 +103,9 @@ def _logged_in(oid: str = USER) -> Dict[str, Any]:
     return {'oid': oid, 'expires_at': time.time() + 3600}
 
 
-class SharepointAuthorizationFilterTestCase(unittest.IsolatedAsyncioTestCase):
+class _FilterTestBase(unittest.IsolatedAsyncioTestCase):
+    """Filter with a mocked Graph client; holds no tests itself."""
+
     def setUp(self) -> None:
         self.filter = SharepointAuthorizationFilter(
             loader_id='sp', client_id='client', client_secret='secret',
@@ -104,6 +117,16 @@ class SharepointAuthorizationFilterTestCase(unittest.IsolatedAsyncioTestCase):
         self.permissions: Dict[str, MagicMock] = {}
         drive = self.graph.drives.by_drive_id.return_value
         drive.items.by_drive_item_id.side_effect = self._item
+        self.set_site(SITE_GROUP, SITE_NAME)
+
+    def set_site(self, owner_group_id: str | None, site_name: str | None) -> None:
+        """Let the document library belong to an M365 group (or none) on a site with the given name."""
+        drive = MagicMock()
+        drive.owner.additional_data = {'group': {'id': owner_group_id}} if owner_group_id else {}
+        self.graph.drives.by_drive_id.return_value.get = AsyncMock(return_value=drive)
+        site = MagicMock()
+        site.display_name = site_name
+        self.graph.sites.by_site_id.return_value.get = AsyncMock(return_value=site)
 
     def _item(self, document_id: str) -> MagicMock:
         item = MagicMock()
@@ -118,6 +141,8 @@ class SharepointAuthorizationFilterTestCase(unittest.IsolatedAsyncioTestCase):
     def set_permissions(self, document_id: str, pages: List[Any]) -> None:
         self.permissions[document_id] = _builder(_pages(pages))
 
+
+class SharepointAuthorizationFilterTestCase(_FilterTestBase):
     async def test_not_logged_in(self) -> None:
         self.set_permissions('a', [[_user_permission(USER)]])
         self.assertEqual(await self.filter.filter_documents(None, {'a': {}}), set())
@@ -219,3 +244,68 @@ class SharepointAuthorizationFilterTestCase(unittest.IsolatedAsyncioTestCase):
         # 'first' matches on page 1 and needs no further page, 'second' stays hidden
         self.assertEqual(result, {'first'})
         self.assertIn('further page', logs.output[0])
+
+
+class SharepointSiteMembersTestCase(_FilterTestBase):
+    """The members SharePoint group of a group-connected site counts as its M365 group (design.md D10)."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.set_groups([[_group(SITE_GROUP)]], [[]])
+
+    async def test_member_of_site_group(self) -> None:
+        self.set_permissions('a', [[_members_permission()]])
+        self.assertEqual(await self.filter.filter_documents(_logged_in(), {'a': {}}), {'a'})
+
+    async def test_english_name(self) -> None:
+        self.set_permissions('a', [[_site_group_permission('5', f'{SITE_NAME} Members')]])
+        self.assertEqual(await self.filter.filter_documents(_logged_in(), {'a': {}}), {'a'})
+
+    async def test_not_member_of_site_group(self) -> None:
+        self.set_groups([[_group(MEMBER_GROUP)]], [[]])
+        self.set_permissions('a', [[_members_permission()]])
+        self.assertEqual(await self.filter.filter_documents(_logged_in(), {'a': {}}), set())
+
+    async def test_visitors_group_not_resolved_yet(self) -> None:
+        # Not the desired behavior: visitors may read the document in SharePoint. Graph cannot list the
+        # members of the visitors group, so it stays denied until SharePoint groups are resolved via
+        # SharePoint REST (follow-up ticket, see design.md D10). Then this expectation changes.
+        self.set_permissions('a', [[_site_group_permission('4', f'Besucher von {SITE_NAME}')]])
+        self.assertEqual(await self.filter.filter_documents(_logged_in(), {'a': {}}), set())
+        self.graph.drives.by_drive_id.return_value.get.assert_not_called()
+
+    async def test_wrong_name_or_id(self) -> None:
+        self.set_permissions('renamed', [[_site_group_permission('5', 'Team Members')]])
+        self.set_permissions('other_id', [[_site_group_permission('7', f'Mitglieder von {SITE_NAME}')]])
+        result = await self.filter.filter_documents(_logged_in(), {'renamed': {}, 'other_id': {}})
+        self.assertEqual(result, set())
+
+    async def test_library_without_m365_group(self) -> None:
+        self.set_site(None, SITE_NAME)
+        self.set_permissions('a', [[_members_permission()]])
+        self.assertEqual(await self.filter.filter_documents(_logged_in(), {'a': {}}), set())
+
+    async def test_error_reading_drive(self) -> None:
+        self.graph.drives.by_drive_id.return_value.get = AsyncMock(side_effect=RuntimeError('Graph down'))
+        self.set_permissions('a', [[_members_permission()]])
+        with self.assertLogs('learn2rag.pipeline.authorization_sharepoint', 'WARNING') as logs:
+            result = await self.filter.filter_documents(_logged_in(), {'a': {}})
+        self.assertEqual(result, set())
+        self.assertIn('members group is not recognized', logs.output[0])
+
+    async def test_error_reading_site(self) -> None:
+        self.graph.sites.by_site_id.return_value.get = AsyncMock(side_effect=RuntimeError('Graph down'))
+        self.set_permissions('a', [[_members_permission()]])
+        with self.assertLogs('learn2rag.pipeline.authorization_sharepoint', 'WARNING') as logs:
+            result = await self.filter.filter_documents(_logged_in(), {'a': {}})
+        self.assertEqual(result, set())
+        self.assertIn('members group is not recognized', logs.output[0])
+
+    async def test_drive_and_site_read_once_per_request(self) -> None:
+        self.set_permissions('a', [[_members_permission()]])
+        self.set_permissions('b', [[_members_permission()]])
+        self.set_permissions('c', [[_site_group_permission('5', 'Team Members')]])
+        result = await self.filter.filter_documents(_logged_in(), {'a': {}, 'b': {}, 'c': {}})
+        self.assertEqual(result, {'a', 'b'})
+        self.graph.drives.by_drive_id.return_value.get.assert_awaited_once()
+        self.graph.sites.by_site_id.return_value.get.assert_awaited_once()
