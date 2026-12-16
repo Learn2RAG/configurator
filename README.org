@@ -1,5 +1,24 @@
 * Learn2RAG
 ** Documentation
 https://docs.learn2rag.de/
+** Packaging for macOS
+Run on a Mac; the bundle is built for the architecture of that machine.
+
+#+begin_src sh
+brew install uv micromamba node
+git submodule update --init services/llama.cpp
+./package-macos
+#+end_src
+
+The result is =~/.cache/learn2rag-dist/learn2rag-macos-intel.zip= or =learn2rag-macos-arm64.zip=. The bundles require macOS 14 or later.
+
+The bundle is not signed yet. After downloading and extracting it, remove the quarantine attribute before the first start:
+
+#+begin_src sh
+xattr -dr com.apple.quarantine learn2rag-macos-intel
+cd learn2rag-macos-intel
+./start
+#+end_src
+
 ** Changelog
 [[./CHANGELOG.md]]

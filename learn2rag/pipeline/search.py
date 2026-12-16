@@ -26,6 +26,7 @@ from .embeddings import create_embeddings
 from .qdrant import Qdrant
 from . import rewrite
 from .judges import judge_context_relevance
+from ..utils import torch_device
 
 
 logger = logging.getLogger(__name__)
@@ -34,12 +35,12 @@ profilingLogger = logging.getLogger('profiling')
 
 @lru_cache(maxsize=4)
 def _get_flag_reranker(model_name: str, use_fp16: bool) -> FlagReranker:
-    return FlagReranker(model_name, use_fp16=use_fp16)
+    return FlagReranker(model_name, use_fp16=use_fp16, devices=torch_device())
 
 
 @lru_cache(maxsize=4)
 def _get_cross_encoder(model_name: str) -> CrossEncoder:
-    return cast(CrossEncoder, CrossEncoder(model_name))
+    return cast(CrossEncoder, CrossEncoder(model_name, device=torch_device()))
 
 
 def _rerank_points_with_flagreranker(

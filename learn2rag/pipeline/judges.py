@@ -4,6 +4,7 @@ from ragas.metrics.collections import AnswerRelevancy, ContextRelevance
 
 from .config import opt_config
 from .llm import ragas_llm_from_env
+from ..utils import torch_device
 import os
 #import logging
 
@@ -13,7 +14,7 @@ context_relevance_scorer: ContextRelevance | None
 answer_relevance_scorer: AnswerRelevancy | None
 
 if ragas_llm is not None:
-    embeddings = HuggingFaceEmbeddings(model = opt_config["embedding_model"])
+    embeddings = HuggingFaceEmbeddings(model = opt_config["embedding_model"], device = torch_device())
     context_relevance_scorer = ContextRelevance(llm = ragas_llm)
     answer_relevance_scorer = AnswerRelevancy(llm = ragas_llm, embeddings = embeddings)
 else:

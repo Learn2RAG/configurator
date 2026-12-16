@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+
+printf "Do you want to remove all personal user data (databases, configs)? (y/N): "
+read -r PURGE_DATA
+
+case "$PURGE_DATA" in
+    [yY][eE][sS]|[yY]) /bin/sh "$SCRIPT_DIR/remove-user-data.sh" -y ;;
+    *) echo "User data preserved." ;;
+esac
+
+# Unlike on Linux and Windows, there is no software outside of this directory
+echo "To remove the software, move this folder to the Trash: $SCRIPT_DIR"
