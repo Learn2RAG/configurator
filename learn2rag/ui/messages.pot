@@ -64,7 +64,10 @@ msgid "API URL"
 msgstr ""
 
 #, python-format
-msgid "API is not supported: %(api)s"
+msgid "API connection failed: %(message)s"
+msgstr ""
+
+msgid "API connection succeded."
 msgstr ""
 
 msgctxt "column_heading"
@@ -118,7 +121,7 @@ msgid "Advanced configuration"
 msgstr ""
 
 msgctxt "firststep"
-msgid "All the files in this directory would be imported. That can take some time."
+msgid "All the files in this directory would be imported after you create a pipeline. That can take some time."
 msgstr ""
 
 msgid "Another model"
@@ -176,7 +179,10 @@ msgctxt "heading"
 msgid "Connect an external language model"
 msgstr ""
 
-msgctxt "column_heading"
+msgid "Connection to the provided URL confirmed."
+msgstr ""
+
+msgctxt "column_title"
 msgid "Consecutive failures"
 msgstr ""
 
@@ -262,6 +268,14 @@ msgctxt "firststep"
 msgid "Do you want to automatically configure a pipeline?"
 msgstr ""
 
+msgctxt "column_heading"
+msgid "Documents"
+msgstr ""
+
+msgctxt "column_title"
+msgid "Documents and folders that could not be read; their indexed version is kept"
+msgstr ""
+
 msgctxt "heading"
 msgid "Download a language model"
 msgstr ""
@@ -287,6 +301,10 @@ msgstr ""
 #, python-format
 msgctxt "flash"
 msgid "Downloaded a language model: %(model)s"
+msgstr ""
+
+msgctxt "column_heading"
+msgid "Duration"
 msgstr ""
 
 msgctxt "tooltip"
@@ -615,6 +633,15 @@ msgstr ""
 msgid "Ports are not configured and would be chosen automatically."
 msgstr ""
 
+#, python-format
+msgid "Possible issue: %(message)s"
+msgstr ""
+
+#, python-format
+msgctxt "flash"
+msgid "Problem with your input: %(message)s"
+msgstr ""
+
 msgctxt "form_label:jira"
 msgid "Projects"
 msgstr ""
@@ -762,6 +789,15 @@ msgstr ""
 msgid "The language model is downloading, please wait"
 msgstr ""
 
+msgid "The provided path already exists."
+msgstr ""
+
+msgid "The provided path does not exist."
+msgstr ""
+
+msgid "The provided path exists."
+msgstr ""
+
 msgctxt "flash"
 msgid "The requested data source configuration is not found"
 msgstr ""
@@ -866,5 +902,29 @@ msgstr ""
 
 msgctxt "firststep"
 msgid "You do not have any pipelines configured"
+msgstr ""
+
+msgctxt "column_heading_documents"
+msgid "added"
+msgstr ""
+
+msgctxt "column_heading_documents"
+msgid "changed"
+msgstr ""
+
+msgctxt "column_heading_documents"
+msgid "deleted"
+msgstr ""
+
+msgctxt "column_heading_documents"
+msgid "total"
+msgstr ""
+
+msgctxt "column_heading_documents"
+msgid "unchanged"
+msgstr ""
+
+msgctxt "column_heading_documents"
+msgid "unreadable"
 msgstr ""
 

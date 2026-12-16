@@ -65,8 +65,11 @@ msgid "API URL"
 msgstr "API URL"
 
 #, python-format
-msgid "API is not supported: %(api)s"
-msgstr "API wird nicht unterstützt: %(api)s"
+msgid "API connection failed: %(message)s"
+msgstr "API-Verbindung fehlgeschlagen: %(message)s"
+
+msgid "API connection succeded."
+msgstr "API-Verbindung erfolgreich."
 
 msgctxt "column_heading"
 msgid "API type"
@@ -119,8 +122,8 @@ msgid "Advanced configuration"
 msgstr "Erweiterte Optionen"
 
 msgctxt "firststep"
-msgid "All the files in this directory would be imported. That can take some time."
-msgstr "Alle Dateien in diesem Verzeichnis würden importiert werden. Das kann einige Zeit in Anspruch nehmen."
+msgid "All the files in this directory would be imported after you create a pipeline. That can take some time."
+msgstr "Alle Dateien in diesem Verzeichnis werden importiert, nachdem Sie eine Pipeline erstellt haben. Das kann einige Zeit dauern."
 
 msgid "Another model"
 msgstr "Ein weiteres Sprachmodell"
@@ -177,7 +180,10 @@ msgctxt "heading"
 msgid "Connect an external language model"
 msgstr "Ein externes Sprachmodell anbinden"
 
-msgctxt "column_heading"
+msgid "Connection to the provided URL confirmed."
+msgstr "Verbindung zur angegebenen URL bestätigt."
+
+msgctxt "column_title"
 msgid "Consecutive failures"
 msgstr "Aufeinanderfolgende Fehler"
 
@@ -263,6 +269,14 @@ msgctxt "firststep"
 msgid "Do you want to automatically configure a pipeline?"
 msgstr "Möchten Sie automatisch eine Pipeline konfigurieren?"
 
+msgctxt "column_heading"
+msgid "Documents"
+msgstr "Dokumente"
+
+msgctxt "column_title"
+msgid "Documents and folders that could not be read; their indexed version is kept"
+msgstr "Dokumente und Ordner, die nicht gelesen werden konnten; ihr bisher indexierter Stand bleibt erhalten"
+
 msgctxt "heading"
 msgid "Download a language model"
 msgstr "Neues Sprachmodell herunterladen"
@@ -289,6 +303,10 @@ msgstr "Dieses Modell aus der Ollama-Bibliothek herunterladen"
 msgctxt "flash"
 msgid "Downloaded a language model: %(model)s"
 msgstr "Sprachmodell %(model)s heruntergeladen"
+
+msgctxt "column_heading"
+msgid "Duration"
+msgstr "Dauer"
 
 msgctxt "tooltip"
 msgid "Enter the access token for the API, if required"
@@ -616,6 +634,15 @@ msgstr "Ports"
 msgid "Ports are not configured and would be chosen automatically."
 msgstr "Die Ports sind nicht konfiguriert und würden automatisch ausgewählt werden."
 
+#, python-format
+msgid "Possible issue: %(message)s"
+msgstr "Mögliches Problem: %(message)s"
+
+#, python-format
+msgctxt "flash"
+msgid "Problem with your input: %(message)s"
+msgstr "Problem mit Ihrer Eingabe: %(message)s"
+
 msgctxt "form_label:jira"
 msgid "Projects"
 msgstr "Projekte"
@@ -763,6 +790,15 @@ msgstr "Speicherpfad"
 msgid "The language model is downloading, please wait"
 msgstr "Das Sprachmodell wird heruntergeladen, bitte warten"
 
+msgid "The provided path already exists."
+msgstr "Der angegebene Pfad existiert bereits."
+
+msgid "The provided path does not exist."
+msgstr "Der angegebene Pfad existiert nicht."
+
+msgid "The provided path exists."
+msgstr "Der angegebene Pfad existiert."
+
 msgctxt "flash"
 msgid "The requested data source configuration is not found"
 msgstr "Die gewünschte Datenquellenkonfiguration konnte nicht gefunden werden"
@@ -868,6 +904,30 @@ msgstr "Sie haben keine Datenquellen ausgewählt."
 msgctxt "firststep"
 msgid "You do not have any pipelines configured"
 msgstr "Sie haben noch keine Pipelines konfiguriert"
+
+msgctxt "column_heading_documents"
+msgid "added"
+msgstr "hinzugefügt"
+
+msgctxt "column_heading_documents"
+msgid "changed"
+msgstr "geändert"
+
+msgctxt "column_heading_documents"
+msgid "deleted"
+msgstr "gelöscht"
+
+msgctxt "column_heading_documents"
+msgid "total"
+msgstr "gesamt"
+
+msgctxt "column_heading_documents"
+msgid "unchanged"
+msgstr "unverändert"
+
+msgctxt "column_heading_documents"
+msgid "unreadable"
+msgstr "nicht lesbar"
 
 #~ msgctxt "firststep"
 #~ msgid " Yes, add my <code>~/Documents</code> folder"
@@ -996,4 +1056,15 @@ msgstr "Sie haben noch keine Pipelines konfiguriert"
 #~ msgctxt "tooltip"
 #~ msgid "succeeded"
 #~ msgstr "erfolgreich"
+
+#~ msgid "API is not supported: %(api)s"
+#~ msgstr "API wird nicht unterstützt: %(api)s"
+
+#~ msgctxt "firststep"
+#~ msgid "All the files in this directory would be imported. That can take some time."
+#~ msgstr "Alle Dateien in diesem Verzeichnis würden importiert werden. Das kann einige Zeit in Anspruch nehmen."
+
+#~ msgctxt "column_heading"
+#~ msgid "Consecutive failures"
+#~ msgstr "Aufeinanderfolgende Fehler"
 
