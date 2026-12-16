@@ -130,7 +130,7 @@ secondary
       <tr>
         <th scope="col" rowspan="2"></th>
         <th scope="col" rowspan="2">{{pgettext('column_heading', 'Label')}}</th>
-        <th scope="col" colspan="5">{{pgettext('column_heading', 'Documents')}}</th>
+        <th scope="col" colspan="6">{{pgettext('column_heading', 'Documents')}}</th>
         <th scope="col" rowspan="2">{{pgettext('column_heading', 'Last successful import')}}</th>
         <th scope="col" rowspan="2">{{pgettext('column_heading', 'Duration')}}</th>
         <th scope="col" rowspan="2" title="{{pgettext('column_title', 'Consecutive failures')}}">❌</th>
@@ -141,13 +141,14 @@ secondary
         <th scope="col">{{pgettext('column_heading_documents', 'changed')}}</th>
         <th scope="col">{{pgettext('column_heading_documents', 'deleted')}}</th>
         <th scope="col">{{pgettext('column_heading_documents', 'unchanged')}}</th>
+        <th scope="col" title="{{pgettext('column_title', 'Documents and folders that could not be read; their indexed version is kept')}}">{{pgettext('column_heading_documents', 'unreadable')}}</th>
       </tr>
     </thead>
     <tbody>
       {% for source in pipeline.sources %}
       {% set last_successful_run = import_state.get_last_successful_run(source) %}
       {% set last_run = import_state.get_last_run(source) %}
-      {% set last_successful_import_time = import_state.get_last_import_time(source) %}
+      {% set last_successful_import_time = import_state.get_last_success_time(source) %}
       {% set last_successful_import_duration = last_successful_run.duration_seconds %}
       <tr
         class="table-{{ source_status_class(last_run) }}">
@@ -158,6 +159,8 @@ secondary
         <td>{{ last_run['changed'] }}</td>
         <td>{{ last_run['deleted'] }}</td>
         <td>{{ last_run['unchanged'] }}</td>
+        {% set failed_sources = dict(import_state.get_failed_sources(source), **import_state.get_failed_folders(source)) %}
+        <td class="text-danger" title="{% for failed_source, error in failed_sources.items() %}{{ failed_source }}: {{ error }}&#10;{% endfor %}">{{ failed_sources | length or '' }}</td>
         <td>
           {% if last_successful_import_time %}
           <time

@@ -7,10 +7,10 @@ It includes robust handling for App-Only Authentication (Client Credentials)
 and Site-Specific contexts.
 
 Author: Kyrill Meyer
-Version: 0.0.9
+Version: 0.0.10
 Institution: IFDT
 Creation Date: January 14, 2026
-Last Modified: August 31, 2026
+Last Modified: December 16, 2026
 """
 
 import hashlib
@@ -19,12 +19,13 @@ import tempfile
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import List, Optional, Any, Union, TYPE_CHECKING
+from typing import Collection, Dict, List, Optional, Any, Union, TYPE_CHECKING
 from langchain_community.document_loaders import UnstructuredFileLoader, TextLoader, UnstructuredExcelLoader, PyPDFLoader
 from langchain_core.documents import Document
 from O365 import Account, FileSystemTokenBackend  # type: ignore
+from unstructured.partition.common import UnsupportedFileFormatError
 from ..globals import stop_loading
-from ..loaders.errors import LoaderAccessError
+from ..loaders.errors import LoaderAccessError, LoaderProcessingError
 
 if TYPE_CHECKING:
     from ..utils.progress import ImportProgress
@@ -34,9 +35,29 @@ logger = logging.getLogger("Learn2RAGImporter")
 
 _SHAREPOINT_STATUS_INTERVAL = 25
 
+# Images have no extractable text (no OCR available), so they are never downloaded or indexed
+_IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".gif", ".webp", ".heic"}
+
+# Formats for which the TextLoader fallback would only produce garbage
+_BINARY_DOCUMENT_SUFFIXES = {".pdf", ".docx", ".doc", ".xlsx", ".xls", ".pptx", ".ppt", ".odt", ".epub"}
+
+
+class _UnsupportedFileType(Exception):
+    """The file type has no parser at all (e.g. video, archive); retrying is pointless."""
+
+
+def _is_image(item: Any) -> bool:
+    return Path(str(item.name)).suffix.lower() in _IMAGE_SUFFIXES
+
+
 def _parse_file(file_path: Path, original_item: Any, loader_id: str = "N/A") -> List[Document]:
     """
     Parses file using the robust UnstructuredFileLoader.
+
+    Raises:
+        LoaderProcessingError: The file could not be read. No placeholder document is
+            returned, because its ``source`` would replace the indexed version with nothing.
+        _UnsupportedFileType: There is no parser for this type of file.
     """
     docs: List[Document] = []
     # One hash for the entire file so all chunks share the same value,
@@ -84,18 +105,6 @@ def _parse_file(file_path: Path, original_item: Any, loader_id: str = "N/A") -> 
             loader = PyPDFLoader(str(file_path), mode="single")
             docs = loader.load()
 
-        # SPECIAL HANDLING FOR IMAGES (Skip due to broken OCR environment)
-        elif suffix in [".jpg", ".jpeg", ".png", ".bmp", ".tiff"]:
-            logger.warning(f"Image processing skipped for {file_path.name}: 'unstructured-inference' environment is incompatible.")
-            # Return placeholder to avoid errors and TextLoader fallback attempts
-            docs = [Document(
-                page_content="[Image content skipped due to system dependency error]", 
-                metadata={
-                    "source": original_item.web_url, 
-                    "name": original_item.name
-                }
-            )]
-
         else:
             # STANDARD: Smart Parsing with Unstructured for PDF, Word, HTML etc.
             # mode="single" combines the file content into one document
@@ -127,7 +136,7 @@ def _parse_file(file_path: Path, original_item: Any, loader_id: str = "N/A") -> 
         # FALLBACK to simple TextLoader (for .txt, .csv, .py, .json, Logs, etc.)
         try:
              # Skip fallback for binary formats where text loader produces garbage
-            if suffix in [".pdf", ".docx", ".doc", ".xlsx", ".xls", ".png", ".jpg"]:
+            if suffix in _BINARY_DOCUMENT_SUFFIXES:
                  raise Exception("Skipping TextLoader fallback for binary format.")
 
             logger.info(f"Attempting fallback to TextLoader for {file_path.name}...")
@@ -135,15 +144,9 @@ def _parse_file(file_path: Path, original_item: Any, loader_id: str = "N/A") -> 
             docs = loader.load()
         except Exception as e_text:
             logger.warning(f"TextLoader fallback also failed: {e_text}")
-            # Fallback: Create empty document with error info so we know something is missing
-            return [Document(
-                page_content="", 
-                metadata={
-                    "source": original_item.web_url, 
-                    "name": original_item.name, 
-                    "error": str(e_unstructured)
-                }
-            )]
+            if isinstance(e_unstructured, UnsupportedFileFormatError) and suffix not in _BINARY_DOCUMENT_SUFFIXES:
+                raise _UnsupportedFileType(str(e_unstructured)) from e_unstructured
+            raise LoaderProcessingError(f"{type(e_unstructured).__name__}: {e_unstructured}") from e_unstructured
         
         # Enrich metadata for fallback docs as well
         for doc in docs:
@@ -248,29 +251,127 @@ def _list_available_drives(account: Account, search_term: Optional[str] = None) 
     except Exception as e:
         logger.error(f"Error while listing available drives: {e}")
 
-def _load_items_manual_traversal(drive: Any, folder_id: Optional[str] = None, recursive: bool = True, loader_id: str = "N/A", since: Optional[datetime] = None, progress: Optional["ImportProgress"] = None, progress_source: Optional[str] = None) -> List[Document]:
+def _is_not_found(error: Exception) -> bool:
+    return getattr(getattr(error, "response", None), "status_code", None) in (404, 410)
+
+
+def _list_folder(drive: Any, folder: Any) -> Optional[List[Any]]:
+    """
+    List a folder that was found at the source earlier in the same run.
+
+    Returns:
+        Optional[List[Any]]: The items, or ``None`` if the folder has been deleted meanwhile.
+
+    Raises:
+        LoaderProcessingError: The folder exists but cannot be listed. Its files must not be
+            taken for deleted, and the error must not count towards purging the source.
+    """
+    try:
+        # list() fetches all result pages here, so that an error on a later page is noticed as well
+        return list(folder.get_items())
+    except Exception as list_error:
+        try:
+            drive.get_item(folder.object_id)
+        except Exception as lookup_error:
+            if _is_not_found(lookup_error):
+                return None
+        raise LoaderProcessingError(
+            f"SharePoint folder '{folder.name}' exists but could not be listed: {list_error}"
+        ) from list_error
+
+
+def _list_subfolder(drive: Any, folder: Any, failed_folders: Optional[Dict[str, str]]) -> List[Any]:
+    """
+    List a subfolder; a deleted subfolder is empty.
+
+    A subfolder that exists but cannot be listed is added to ``failed_folders`` as
+    ``{web_url: error}`` and treated as empty. The caller must then not delete anything,
+    because the result is incomplete. Without ``failed_folders`` the error is raised.
+    """
+    try:
+        items = _list_folder(drive, folder)
+    except LoaderProcessingError as e:
+        if failed_folders is None:
+            raise
+        logger.error(str(e))
+        failed_folders[str(folder.web_url or folder.name)] = str(e)
+        return []
+    if items is None:
+        logger.warning(f"Folder no longer exists: {folder.name}")
+        return []
+    return items
+
+
+def _list_start_folder(drive: Any, folder_id: Optional[str] = None) -> List[Any]:
+    """
+    List the configured start folder (the drive root without ``folder_id``).
+
+    Raises:
+        LoaderAccessError: The folder does not exist or its existence cannot be confirmed.
+            This counts towards the failure threshold after which the source is purged.
+        LoaderProcessingError: The folder exists but cannot be listed.
+    """
+    label = f"start folder '{folder_id}'" if folder_id else "root folder"
+    try:
+        start = drive.get_item(folder_id) if folder_id else drive.get_root_folder()
+    except Exception as e:
+        reason = "does not exist" if _is_not_found(e) else "could not be accessed"
+        raise LoaderAccessError(f"SharePoint {label} {reason}: {e}") from e
+    if start is None:
+        raise LoaderAccessError(f"SharePoint {label} could not be accessed.")
+    if folder_id and not start.is_folder:
+        return [start]
+    items = _list_folder(drive, start)
+    if items is None:
+        raise LoaderAccessError(f"SharePoint {label} does not exist.")
+    return items
+
+
+def _resolve_folder_path(drive: Any, folder_path: str) -> Optional[str]:
+    """
+    Return the ID of the folder at ``folder_path`` (slash-separated, relative to the library root).
+
+    Names are compared case-insensitively like in SharePoint. A path without any
+    folder name (e.g. ``"/"``) means the library root and returns ``None``.
+
+    Raises:
+        LoaderAccessError: The folder does not exist or the library root is not accessible.
+        LoaderProcessingError: A folder on the path exists but cannot be listed.
+    """
+    parts = [part.strip() for part in folder_path.split("/") if part.strip()]
+    if not parts:
+        return None
+    items: Optional[List[Any]] = _list_start_folder(drive)
+    folder: Any = None
+    for index, part in enumerate(parts):
+        if index > 0:
+            items = _list_folder(drive, folder)
+        folder = next(
+            (item for item in items or [] if item.is_folder and item.name.casefold() == part.casefold()), None,
+        )
+        if folder is None:
+            raise LoaderAccessError(f"SharePoint folder path '{folder_path}' does not exist: '{part}' not found.")
+    return str(folder.object_id)
+
+
+def _load_items_manual_traversal(drive: Any, folder_id: Optional[str] = None, recursive: bool = True, loader_id: str = "N/A", since: Optional[datetime] = None, progress: Optional["ImportProgress"] = None, progress_source: Optional[str] = None, failed_sources: Optional[Dict[str, str]] = None, retry_sources: Collection[str] = (), failed_folders: Optional[Dict[str, str]] = None) -> List[Document]:
     """
     Internal helper to manually traverse and load items into Document objects.
     This bypasses LangChain's internal 'storage()' call which fails in App-Only context.
     It initiates downloads and uses Unstructured for parsing.
+
+    Files that cannot be downloaded or parsed are added to ``failed_sources`` as
+    ``{web_url: error}``. Files in ``retry_sources`` are loaded even if they have
+    not been modified since ``since``.
+
+    Raises LoaderAccessError or LoaderProcessingError if the start folder cannot be
+    listed. For subfolders see ``_list_subfolder()``.
     """
     documents: List[Document] = []
     
     # 1. Determine entry point
-    if folder_id:
-        try:
-            logger.info(f"Accessing folder by ID: {folder_id}")
-            target = drive.get_item(folder_id)
-            if not target.is_folder:
-                 items = [target] 
-            else:
-                 items = target.get_items()
-        except Exception as e:
-            logger.error(f"Could not access folder_id {folder_id}: {e}")
-            return []
-    else:
-        logger.info("Accessing root of the drive...")
-        items = drive.get_items()
+    logger.info(f"Accessing folder by ID: {folder_id}" if folder_id else "Accessing root of the drive...")
+    items = _list_start_folder(drive, folder_id)
 
     # Create temporary directory for downloads
     temp_dir = Path(tempfile.mkdtemp())
@@ -282,23 +383,22 @@ def _load_items_manual_traversal(drive: Any, folder_id: Optional[str] = None, re
                 if stop_loading: return
 
                 if item.is_folder and recursive:
-                    try:
-                        if progress is not None:
-                            progress.emit(
-                                "Phase 2/4 Load",
-                                f"SharePoint folder | {item.name}",
-                                processed=len(documents),
-                                source=progress_source,
-                            )
-                        # Recursive call for folders
-                        _process_folder_items(item.get_items())
-                    except Exception as e:
-                        logger.warning(f"Skipping folder {item.name}: {e}")
+                    if progress is not None:
+                        progress.emit(
+                            "Phase 2/4 Load",
+                            f"SharePoint folder | {item.name}",
+                            processed=len(documents),
+                            source=progress_source,
+                        )
+                    _process_folder_items(_list_subfolder(drive, item, failed_folders))
                 
                 elif item.is_file:
+                    if _is_image(item):
+                        logger.debug(f"Skipping image without extractable text: {item.name}")
+                        continue
                     try:
                         # Seit-Filter: Dateien überspringen, die vor `since` zuletzt geändert wurden
-                        if since is not None:
+                        if since is not None and item.web_url not in retry_sources:
                             item_modified = item.modified
                             if item_modified is not None:
                                 # Sicherstellen, dass beide tz-aware sind
@@ -309,31 +409,33 @@ def _load_items_manual_traversal(drive: Any, folder_id: Optional[str] = None, re
                                     continue
 
                         # 2. Download file
-                        download_success = item.download(to_path=temp_dir)
-                        
-                        if download_success:
-                            local_file_path = temp_dir / item.name
-                            
+                        local_file_path = temp_dir / item.name
+                        try:
+                            if not item.download(to_path=temp_dir) or not local_file_path.exists():
+                                raise LoaderProcessingError("Download failed")
+
                             # 3. Parse file using Unstructured
-                            if local_file_path.exists():
-                                logger.info(f"Parsing with Unstructured: {item.name} ...")
-                                parsed_docs = _parse_file(local_file_path, item, loader_id=loader_id)
-                                documents.extend(parsed_docs)
-                                if progress is not None and len(documents) % _SHAREPOINT_STATUS_INTERVAL == 0:
-                                    progress.emit(
-                                        "Phase 2/4 Load",
-                                        "SharePoint files processed",
-                                        processed=len(documents),
-                                        source=progress_source,
-                                    )
-                                
-                                # Clean up immediately to save space
-                                local_file_path.unlink()
-                        else:
-                            logger.warning(f"Download returned False for: {item.name}")
+                            logger.info(f"Parsing with Unstructured: {item.name} ...")
+                            documents.extend(_parse_file(local_file_path, item, loader_id=loader_id))
+                        finally:
+                            # Clean up immediately to save space
+                            local_file_path.unlink(missing_ok=True)
+
+                        if progress is not None and len(documents) % _SHAREPOINT_STATUS_INTERVAL == 0:
+                            progress.emit(
+                                "Phase 2/4 Load",
+                                "SharePoint files processed",
+                                processed=len(documents),
+                                source=progress_source,
+                            )
+
+                    except _UnsupportedFileType as e:
+                        logger.warning(f"Skipping file of unsupported type {item.name}: {e}")
 
                     except Exception as e:
                         logger.error(f"Error processing file {item.name}: {e}")
+                        if failed_sources is not None and item.web_url:
+                            failed_sources[item.web_url] = str(e)
 
         _process_folder_items(items)
 
@@ -346,9 +448,9 @@ def _load_items_manual_traversal(drive: Any, folder_id: Optional[str] = None, re
     return documents
 
 
-def _list_items_web_urls(drive: Any, folder_id: Optional[str] = None, recursive: bool = True) -> List[str]:
+def _list_items_web_urls(drive: Any, folder_id: Optional[str] = None, recursive: bool = True, failed_folders: Optional[Dict[str, str]] = None) -> List[str]:
     """
-    Traverse SharePoint files without downloading and collect their web URLs.
+    Traverse SharePoint files without downloading and collect their web URLs (images excluded).
 
     Intended for deletion detection in the 2-pass delta import: compare the returned
     set against the paths stored in Qdrant to find files that have been removed.
@@ -362,31 +464,25 @@ def _list_items_web_urls(drive: Any, folder_id: Optional[str] = None, recursive:
     Returns:
         List[str]: Web URLs of all files found, e.g.
                    ``["https://tenant.sharepoint.com/.../file.pdf"]``.
+
+    Raises:
+        LoaderAccessError, LoaderProcessingError: The start folder could not be listed.
+            For subfolders see ``_list_subfolder()``: if ``failed_folders`` is not empty
+            afterwards, the list is partial and must not be used to detect deletions.
     """
     urls: List[str] = []
 
-    try:
-        if folder_id:
-            folder = drive.get_item(folder_id)
-        else:
-            folder = drive.get_root_folder()
-
-        items = folder.get_items()
-    except Exception as e:
-        logger.error(f"_list_items_web_urls: error accessing folder: {e}")
-        return urls
-
-    for item in items:
-        try:
+    def _collect(items: List[Any]) -> None:
+        for item in items:
             if item.is_folder and recursive:
-                sub_urls = _list_items_web_urls(drive, folder_id=item.object_id, recursive=recursive)
-                urls.extend(sub_urls)
+                _collect(_list_subfolder(drive, item, failed_folders))
             elif item.is_file:
-                if item.web_url:
+                # Images are not indexed; leaving them out also removes the
+                # placeholder texts that earlier versions indexed for them
+                if item.web_url and not _is_image(item):
                     urls.append(item.web_url)
-        except Exception as e:
-            logger.warning(f"_list_items_web_urls: error processing item {getattr(item, 'name', '?')}: {e}")
 
+    _collect(_list_start_folder(drive, folder_id))
     return urls
 
 
@@ -401,6 +497,7 @@ def get_all_sharepoint_document_ids(
     reset_token: bool = False,
     tenant_id: str = "common",
     site_id: Optional[str] = None,
+    failed_folders: Optional[Dict[str, str]] = None,
 ) -> List[str]:
     """
     Retrieve the web URL for every file in a SharePoint document library without loading content.
@@ -422,6 +519,9 @@ def get_all_sharepoint_document_ids(
         tenant_id (str): Azure AD tenant ID or ``"common"`` (default).
         site_id (Optional[str]): SharePoint site ID; when provided, the library is looked
                                   up on that specific site rather than the root site.
+        failed_folders (Optional[Dict[str, str]]): Filled with ``{web_url: error}`` for every
+                                  subfolder that exists but cannot be listed. If it is not empty
+                                  afterwards, the returned list is partial.
 
     Returns:
         List[str]: Web URLs of all files found, e.g.
@@ -440,44 +540,27 @@ def get_all_sharepoint_document_ids(
             logger.error("get_all_sharepoint_document_ids: No valid authentication method available.")
             raise LoaderAccessError("SharePointLoader could not authenticate using the provided client credentials.")
 
-    account = Account((client_id, client_secret), token_backend=token_backend)
+    # Same connection as in load_from_sharepoint(): app-only authentication, drive looked up via its site
+    account = Account((client_id, client_secret), auth_flow_type='credentials', tenant_id=tenant_id, token_backend=token_backend)
 
     if not account.is_authenticated:
         logger.error("get_all_sharepoint_document_ids: Authentication failed.")
         raise LoaderAccessError("SharePointLoader authentication failed.")
 
     try:
-        if site_id:
-            sp = account.sharepoint()
-            site = sp.get_site(site_id)
-            storage = site.storage
-        else:
-            storage = account.storage()
-
-        drive = storage.get_drive(document_library_id)
-        if drive is None:
+        sp = account.sharepoint()
+        site = sp.get_site(site_id) if site_id else sp.get_root_site()
+        drive = site.get_document_library(document_library_id)
+        if not drive:
             logger.error(f"get_all_sharepoint_document_ids: Drive not found: {document_library_id}")
             raise LoaderAccessError(f"SharePoint document library '{document_library_id}' could not be accessed.")
 
-        # Optionaler Unterordner-Start
-        effective_folder_id = folder_id
         if folder_path and not folder_id:
-            root = drive.get_root_folder()
-            for part in folder_path.strip("/").split("/"):
-                found = None
-                for child in root.get_items():
-                    if child.is_folder and child.name == part:
-                        found = child
-                        break
-                if found:
-                    root = found
-                else:
-                    logger.warning(f"get_all_sharepoint_document_ids: folder part '{part}' not found")
-                    raise LoaderAccessError(f"SharePoint folder path '{folder_path}' could not be resolved.")
-            effective_folder_id = root.object_id
+            folder_id = _resolve_folder_path(drive, folder_path)
+        return _list_items_web_urls(drive, folder_id=folder_id, recursive=recursive, failed_folders=failed_folders)
 
-        return _list_items_web_urls(drive, folder_id=effective_folder_id, recursive=recursive)
-
+    except LoaderProcessingError:
+        raise  # the source exists, so this must not become a LoaderAccessError
     except Exception as e:
         logger.error(f"get_all_sharepoint_document_ids: error: {e}")
         raise LoaderAccessError(f"SharePointLoader could not list document IDs: {e}") from e
@@ -489,9 +572,17 @@ def load_from_sharepoint(client_id: str, client_secret: str, document_library_id
                          auth_with_token: bool = True, load_extended_metadata: bool = True,
                          reset_token: bool = False, tenant_id: str = "common",
                          site_id: Optional[str] = None, loader_id: str = "N/A",
-                         since: Optional[datetime] = None, progress: Optional["ImportProgress"] = None) -> List[Document]:
+                         since: Optional[datetime] = None, progress: Optional["ImportProgress"] = None,
+                         failed_sources: Optional[Dict[str, str]] = None,
+                         retry_sources: Collection[str] = (),
+                         failed_folders: Optional[Dict[str, str]] = None) -> List[Document]:
     """
     Load documents from SharePoint and set metadata.
+
+    Files that cannot be read are left out of the result and added to
+    ``failed_sources`` as ``{web_url: error}``. Files in ``retry_sources`` (failed in
+    an earlier run) are loaded regardless of the ``since`` filter. Subfolders that
+    exist but cannot be listed are added to ``failed_folders`` in the same way.
     """
 
     documents: List[Document] = []
@@ -558,8 +649,10 @@ def load_from_sharepoint(client_id: str, client_secret: str, document_library_id
         progress_source = folder_path or drive.name or document_library_id
         
         # Load documents using internal helper function
-        # Use folder_id if provided, otherwise use Root of the Drive
-        loaded_docs = _load_items_manual_traversal(drive, folder_id=folder_id, recursive=recursive, loader_id=loader_id, since=since, progress=progress, progress_source=progress_source)
+        # Start folder: folder_id, else folder_path, else the root of the drive
+        if folder_path and not folder_id:
+            folder_id = _resolve_folder_path(drive, folder_path)
+        loaded_docs = _load_items_manual_traversal(drive, folder_id=folder_id, recursive=recursive, loader_id=loader_id, since=since, progress=progress, progress_source=progress_source, failed_sources=failed_sources, retry_sources=retry_sources, failed_folders=failed_folders)
         
         logger.info(f"Found {len(loaded_docs)} documents.")
         if progress is not None:
@@ -576,6 +669,8 @@ def load_from_sharepoint(client_id: str, client_secret: str, document_library_id
                 break
             documents.append(doc)
 
+    except LoaderProcessingError:
+        raise  # the source exists, so this must not become a LoaderAccessError
     except Exception as e:
         logger.error(f"Error loading documents from SharePoint: {e}")
         raise LoaderAccessError(f"SharePointLoader could not load documents: {e}") from e

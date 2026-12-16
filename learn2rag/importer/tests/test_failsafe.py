@@ -84,7 +84,7 @@ class PurgeGuardTestCase(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.mkdtemp(prefix="learn2rag_failsafe_")
         self.state = MagicMock()
-        self.state.get_consecutive_failures.return_value = 5
+        self.state.get_consecutive_access_failures.return_value = 5
         self.cfg: Dict[str, Any] = {}
 
     def tearDown(self) -> None:
@@ -119,7 +119,7 @@ class PurgeGuardTestCase(unittest.TestCase):
 
     @patch("learn2rag.importer.loaders.process_loaders.delete_collection")
     def test_no_purge_below_threshold(self, delete_collection: MagicMock) -> None:
-        self.state.get_consecutive_failures.return_value = 4
+        self.state.get_consecutive_access_failures.return_value = 4
         _purge_if_threshold_exceeded(
             "id", self._entry("/definitely/not/here"), self.state, self.cfg, self.cfg,
             error=LoaderAccessError("gone"),

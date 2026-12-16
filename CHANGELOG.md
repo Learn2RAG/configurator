@@ -5,6 +5,13 @@
 - `max_search_rounds` in `opt_config.json` (default 3): authorized search searches again if fewer than `top_k` results are authorized
 
 ### Fixed
+- a SharePoint, directory or HTML document that cannot be read no longer disappears from the index: its indexed version is kept, the error is shown in the progress messages, the import state and the admin UI, and the document is loaded again in the next run
+- a SharePoint folder that exists but cannot be listed no longer makes its documents look deleted: the other folders are still imported, the folder is reported as unreadable, and nothing is deleted from the source's index until all folders can be listed again
+- `failure_threshold` only counts consecutive runs in which the source was missing or unreachable; other failures no longer contribute to purging a source
+- `folder_path` of SharePoint sources now also restricts loading; before, the whole library was loaded and the next delta import deleted everything outside the folder
+- delta imports of SharePoint sources with a `site_id` no longer fail on every run
+- one broken link no longer ends the crawl of the HTML loader
+- SharePoint images are no longer indexed with a placeholder text; existing placeholders are removed by the next delta import
 - authorized search no longer repeats the rewrite LLM calls and the embeddings when too few results are authorized
 - authorized search checks each document at most once per request
 

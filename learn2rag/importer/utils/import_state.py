@@ -12,14 +12,17 @@ Description:
             "loader_id": {
                 "last_import_timestamp": "2026-04-27T10:00:00+00:00",
                 "consecutive_failures": 0,
+                "consecutive_access_failures": 0,
                 "document_count": 1234,
+                "failed_sources": {"https://.../broken.docx": "BadZipFile: ..."},
+                "failed_folders": {"https://.../locked": "... could not be listed: ..."},
                 "last_run": {
                     "mode": "delta",
                     "status": "success",
                     "started_at": "2026-04-27T10:00:00+00:00",
                     "finished_at": "2026-04-27T10:03:12+00:00",
                     "duration_seconds": 192.4,
-                    "added": 3, "changed": 5, "deleted": 1, "unchanged": 1225,
+                    "added": 3, "changed": 5, "deleted": 1, "unchanged": 1225, "failed": 1,
                     "error": null
                 },
                 "last_successful_run": { ... same shape as last_run ... }
@@ -28,25 +31,34 @@ Description:
 
     - ``last_import_timestamp`` is the delta watermark: the start time of the last
       *successful* run. Delta loaders use it as their ``since`` filter. It is never
-      advanced by a failed or skipped run.
+      advanced by a failed or skipped run, nor by a run with ``failed_folders``.
+    - ``consecutive_access_failures`` counts only failures in a row because the source was
+      missing or unreachable. The purge threshold refers to this counter; any other
+      outcome resets it.
     - ``last_run`` describes the most recent run whatever its outcome. Its status is
       ``running`` while a run is in progress; if the process dies, it stays
       ``running`` with ``finished_at = null``, which marks the run as interrupted.
     - ``last_successful_run`` is only written when a run succeeds.
     - ``document_count`` is the number of documents (distinct sources) in the store
       for this loader after the last successful run.
+    - ``failed_sources`` lists the documents that could not be read in the last
+      successful run, with the error. Their indexed version was kept, and loaders that
+      filter by timestamp load them again in the next run even if they are unmodified.
+    - ``failed_folders`` lists the folders that exist but could not be listed in the last
+      successful run. Nothing was deleted in that run, and the watermark was not advanced,
+      so that changes in these folders are found once they can be listed again.
 
 Author: Kyrill Meyer
 Institution: IFDT
-Version: 0.0.3
+Version: 0.0.4
 Creation Date: April 27, 2026
-Last Modified: December 11, 2026
+Last Modified: December 16, 2026
 """
 
 import json
 import logging
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
@@ -63,12 +75,17 @@ STATUS_SKIPPED = "skipped"
 
 @dataclass
 class RunStats:
-    """Per-run document counts, counted in distinct sources (documents), not chunks."""
+    """Per-run document counts, counted in distinct sources (documents), not chunks.
+
+    ``failed`` documents (or folders) could not be read. If they were indexed before, that version
+    was kept, so they are counted in ``unchanged`` as well.
+    """
 
     added: int = 0
     changed: int = 0
     deleted: int = 0
     unchanged: int = 0
+    failed: int = 0
 
     def to_dict(self) -> Dict[str, int]:
         return asdict(self)
@@ -184,6 +201,30 @@ class ImportState:
         value = entry.get("document_count")
         return value if isinstance(value, int) else None
 
+    def get_failed_sources(self, loader_id: str) -> Dict[str, str]:
+        """Return ``{source: error}`` of the documents that could not be read in the last successful run."""
+        entry = self._state.get(loader_id)
+        value = entry.get("failed_sources") if isinstance(entry, dict) else None
+        return dict(value) if isinstance(value, dict) else {}
+
+    def get_failed_folders(self, loader_id: str) -> Dict[str, str]:
+        """Return ``{folder: error}`` of the folders that could not be listed in the last successful run."""
+        entry = self._state.get(loader_id)
+        value = entry.get("failed_folders") if isinstance(entry, dict) else None
+        return dict(value) if isinstance(value, dict) else {}
+
+    def get_last_success_time(self, loader_id: str) -> Optional[datetime]:
+        """
+        Return the start time of the last successful run, for display.
+
+        Unlike the watermark (``get_last_import_time()``) this includes runs in which
+        some folders could not be listed.
+        """
+        started_at = (self.get_last_successful_run(loader_id) or {}).get("started_at")
+        if not started_at:
+            return self.get_last_import_time(loader_id)  # state written before runs were recorded
+        return datetime.fromisoformat(started_at)
+
     def get_consecutive_failures(self, loader_id: str) -> int:
         """Return the number of consecutive failed imports for a loader."""
         entry = self._entry_for(loader_id)
@@ -192,6 +233,12 @@ class ImportState:
             return int(value)
         except (TypeError, ValueError):
             return 0
+
+    def get_consecutive_access_failures(self, loader_id: str) -> int:
+        """Return how many runs in a row failed because the source was missing or unreachable."""
+        entry = self._state.get(loader_id)
+        value = entry.get("consecutive_access_failures") if isinstance(entry, dict) else None
+        return value if isinstance(value, int) else 0
 
     # ------------------------------------------------------------------
     # run lifecycle
@@ -267,35 +314,56 @@ class ImportState:
         entry["last_run"] = last_run
         return last_run, start
 
-    def finish_run(self, loader_id: str, stats: RunStats, document_count: Optional[int] = None) -> None:
+    def finish_run(
+        self,
+        loader_id: str,
+        stats: RunStats,
+        document_count: Optional[int] = None,
+        failed_sources: Optional[Dict[str, str]] = None,
+        failed_folders: Optional[Dict[str, str]] = None,
+    ) -> None:
         """
-        Record a successful run: advance the delta watermark to the run's start time,
-        reset the failure counter, and store the run statistics.
+        Record a successful run: advance the delta watermark to the run's start time
+        (unless there are ``failed_folders``), reset the failure counter, and store the
+        run statistics.
 
         Args:
             loader_id (str): Unique loader identifier.
             stats (RunStats): Added/changed/deleted/unchanged counts of this run.
             document_count (Optional[int]): Documents in the store for this loader
                                             after the run, if known.
+            failed_sources (Optional[Dict[str, str]]): ``{source: error}`` of documents that
+                                            could not be read; replaces the previous list.
+            failed_folders (Optional[Dict[str, str]]): ``{folder: error}`` of folders that exist
+                                            but could not be listed; replaces the previous list.
         """
         if loader_id not in self._pending:
             raise RuntimeError(f"finish_run() called for loader_id='{loader_id}' without prior begin_run()")
+        failed_sources = dict(failed_sources or {})
+        failed_folders = dict(failed_folders or {})
+        stats = replace(stats, failed=len(failed_sources) + len(failed_folders))
         last_run, start = self._close_run(loader_id, STATUS_SUCCESS, stats, None)
         entry = self._entry_for(loader_id)
         assert start is not None
-        entry["last_import_timestamp"] = start.isoformat()
+        if not failed_folders:
+            entry["last_import_timestamp"] = start.isoformat()
         entry["consecutive_failures"] = 0
+        entry["consecutive_access_failures"] = 0
         entry["last_successful_run"] = dict(last_run)
+        entry["failed_sources"] = failed_sources
+        entry["failed_folders"] = failed_folders
         if document_count is not None:
             entry["document_count"] = document_count
         self._save()
         logger.info(
-            "Import run succeeded for loader_id=%s (start=%s, duration=%ss, added=%s, changed=%s, deleted=%s, unchanged=%s)",
+            "Import run succeeded for loader_id=%s (start=%s, duration=%ss, added=%s, changed=%s, deleted=%s, unchanged=%s, failed=%s)",
             loader_id, start.isoformat(), last_run.get("duration_seconds"),
-            stats.added, stats.changed, stats.deleted, stats.unchanged,
+            stats.added, stats.changed, stats.deleted, stats.unchanged, stats.failed,
         )
 
-    def fail_run(self, loader_id: str, error: str, stats: Optional[RunStats] = None) -> int:
+    def fail_run(
+        self, loader_id: str, error: str, stats: Optional[RunStats] = None, access_error: bool = False,
+    ) -> int:
         """
         Record a failed run and increment the consecutive-failure counter.
 
@@ -305,6 +373,7 @@ class ImportState:
             loader_id (str): Unique loader identifier.
             error (str): Error message to store with the run.
             stats (Optional[RunStats]): Changes already applied before the failure, if known.
+            access_error (bool): The source was missing or unreachable.
 
         Returns:
             int: The new consecutive-failure count.
@@ -313,6 +382,9 @@ class ImportState:
         entry = self._entry_for(loader_id)
         count = self.get_consecutive_failures(loader_id) + 1
         entry["consecutive_failures"] = count
+        entry["consecutive_access_failures"] = (
+            self.get_consecutive_access_failures(loader_id) + 1 if access_error else 0
+        )
         self._save()
         logger.info("Import failure recorded for loader_id=%s (consecutive_failures=%s)", loader_id, count)
         return count
@@ -330,4 +402,5 @@ class ImportState:
         """Reset the consecutive failure counter for a loader and persist the state."""
         entry = self._entry_for(loader_id)
         entry["consecutive_failures"] = 0
+        entry["consecutive_access_failures"] = 0
         self._save()

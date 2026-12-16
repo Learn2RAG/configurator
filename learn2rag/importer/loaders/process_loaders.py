@@ -6,15 +6,15 @@ This module processes configuration entries and delegates loading to specific lo
 
 Author: Kyrill Meyer
 Institution: IFDT
-Version: 0.0.12
+Version: 0.0.13
 Creation Date: June 10, 2025
-Last Modified: December 11, 2026
+Last Modified: December 16, 2026
 """
 
 import hashlib
 import logging
 import os
-from typing import Dict, List, Any, TYPE_CHECKING, Optional, Set, Tuple
+from typing import Collection, Dict, List, Any, TYPE_CHECKING, Optional, Set, Tuple
 if TYPE_CHECKING:
     from learn2rag.importer.utils.import_state import ImportState
     from learn2rag.importer.utils.progress import ImportProgress
@@ -55,7 +55,9 @@ def _purge_if_threshold_exceeded(
     progress: Optional["ImportProgress"] = None,
     error: Optional[BaseException] = None,
 ) -> None:
-    """Delete all indexed documents for a loader once its consecutive-failure threshold is reached.
+    """Delete all indexed documents for a loader once its failure threshold is reached.
+
+    Only consecutive source access errors count towards the threshold.
 
     Documents are only purged if the failure that triggered this check is a
     ``LoaderAccessError`` (source unavailable) and, for local file sources, the
@@ -63,7 +65,7 @@ def _purge_if_threshold_exceeded(
     broken console streams, ...) never deletes data.
     """
     threshold = int(entry.get("failure_threshold", DEFAULT_FAILURE_THRESHOLD))
-    failures = import_state.get_consecutive_failures(loader_id)
+    failures = import_state.get_consecutive_access_failures(loader_id)
     if failures < threshold:
         return
     if error is not None and not isinstance(error, LoaderAccessError):
@@ -204,6 +206,8 @@ def process_configuration_entries(
 
         loader_id = entry.get("loader_id") or ""
         track_state = import_state is not None and bool(loader_id)
+        failed_sources: Dict[str, str] = {}  # filled by the loaders: {source: error}
+        failed_folders: Dict[str, str] = {}  # same for folders that cannot be listed
         try:
             logger.info(f"Processing entry: {entry}, please wait...")
             if progress is not None:
@@ -220,7 +224,7 @@ def process_configuration_entries(
                 if not path:
                     logger.error("Missing 'path' for 'DirectoryLoader' in configuration entry.")
                     raise _LoaderSkipped("DirectoryLoader: missing 'path'")
-                documents = load_from_directory(path, recursive=recursive, silent_errors=silent_errors, loader_id=loader_id, progress=progress)
+                documents = load_from_directory(path, recursive=recursive, silent_errors=silent_errors, loader_id=loader_id, progress=progress, failed_sources=failed_sources)
                 logger.info(f"Loaded {len(documents)} documents from {path} using {loader_type} for configuration entry with loader_id: {loader_id}.")
             elif loader_type == "CSVLoader":
                 path = entry.get("path")
@@ -240,7 +244,7 @@ def process_configuration_entries(
                 if not url or not isinstance(depth, int) or depth < -1:
                     logger.error(f"Invalid configuration for HTMLLoader: {entry}")
                     raise _LoaderSkipped("HTMLLoader: invalid configuration")
-                documents = load_html_content(url, depth=depth, loader_id=loader_id, progress=progress)
+                documents = load_html_content(url, depth=depth, loader_id=loader_id, progress=progress, failed_sources=failed_sources)
                 logger.info(f"Loaded {len(documents)} documents from {url} using {loader_type}.")
             elif loader_type == "SharepointLoader":
                 client_id = entry.get("client_id")
@@ -283,6 +287,8 @@ def process_configuration_entries(
                     site_id=site_id,
                     loader_id=loader_id,
                     progress=progress,
+                    failed_sources=failed_sources,
+                    failed_folders=failed_folders,
                 )
                 logger.info(f"Loaded {len(documents)} documents from SharePoint using {loader_type}.")
 
@@ -381,6 +387,8 @@ def process_configuration_entries(
                 doc.metadata["loader_id"] = loader_id
             if progress is not None:
                 progress.finish_loader(len(documents))
+                progress.record_failed_documents(failed_sources)
+                progress.record_failed_folders(failed_folders)
 
             # Index this loader's documents before moving on to the next loader
             stats, document_count = _index_full_import(documents, loader_id, user_config, opt_config, progress=progress)
@@ -389,7 +397,11 @@ def process_configuration_entries(
                 all_documents.extend(documents)
             if track_state:
                 assert import_state is not None
-                import_state.finish_run(loader_id, stats, document_count)
+                if failed_folders:
+                    _keep_earlier_failures(import_state, loader_id, documents, failed_sources)
+                import_state.finish_run(
+                    loader_id, stats, document_count, failed_sources=failed_sources, failed_folders=failed_folders,
+                )
 
         except _LoaderSkipped as skipped:
             logger.warning(f"Loader '{loader_id}' skipped: {skipped}")
@@ -403,10 +415,20 @@ def process_configuration_entries(
                 progress.record_loader_failure(loader_id, str(e))
             if track_state:
                 assert import_state is not None
-                import_state.fail_run(loader_id, f"{type(e).__name__}: {e}")
+                import_state.fail_run(loader_id, f"{type(e).__name__}: {e}", access_error=isinstance(e, LoaderAccessError))
                 _purge_if_threshold_exceeded(loader_id, entry, import_state, user_config, opt_config, progress=progress, error=e)
 
     return all_documents, total_loaded
+
+
+def _keep_earlier_failures(
+    import_state: "ImportState", loader_id: str, docs: List[Document], failed_sources: Dict[str, str],
+) -> None:
+    """Keep documents marked for a retry that were not loaded: they may be in a folder that cannot be listed."""
+    loaded = _sources_of(docs)
+    for source, error in import_state.get_failed_sources(loader_id).items():
+        if source not in loaded:
+            failed_sources.setdefault(source, error)
 
 
 def _sources_of(docs: List[Document]) -> Set[str]:
@@ -436,12 +458,15 @@ def _apply_full_load(
     user_config: Dict[str, Any],
     opt_config: Dict[str, Any],
     progress: Optional["ImportProgress"] = None,
+    failed_sources: Collection[str] = (),
 ) -> Tuple[RunStats, int]:
     """Apply a complete load of a source: index everything on the first run, else hash-compare."""
     if is_initial:
         return _index_initial(all_docs, user_config, opt_config, progress=progress)
-    stats = _delta_by_source(all_docs, existing_map, loader_id, user_config, opt_config, progress=progress)
-    # After a hash comparison the store holds exactly the freshly loaded sources
+    stats = _delta_by_source(
+        all_docs, existing_map, loader_id, user_config, opt_config, progress=progress, failed_sources=failed_sources,
+    )
+    # The store now holds the freshly loaded sources plus the kept versions of unreadable ones (in `unchanged`)
     return stats, stats.added + stats.changed + stats.unchanged
 
 
@@ -541,6 +566,8 @@ def process_delta_imports(
 
         stats = RunStats()
         document_count: Optional[int] = None
+        failed_sources: Dict[str, str] = {}  # filled by the loaders: {source: error}
+        failed_folders: Dict[str, str] = {}  # same for folders that cannot be listed
         try:
             loaded_document_count = 0
             if progress is not None:
@@ -623,18 +650,33 @@ def process_delta_imports(
 
                 if full_load:
                     logger.info(f"SharePoint '{loader_id}': full load (initial={is_initial})")
-                    all_docs = load_from_sharepoint(loader_id=loader_id, progress=progress, **sharepoint_args)
+                    all_docs = load_from_sharepoint(
+                        loader_id=loader_id, progress=progress, failed_sources=failed_sources,
+                        failed_folders=failed_folders, **sharepoint_args,
+                    )
                     loaded_document_count = len(all_docs)
+                    if failed_folders:
+                        _keep_earlier_failures(import_state, loader_id, all_docs, failed_sources)
                     stats, document_count = _apply_full_load(
                         all_docs, existing_map, is_initial, loader_id, user_config, opt_config, progress=progress,
+                        # With an incomplete listing no document may be taken for deleted
+                        failed_sources=set(failed_sources) | (set(existing_map) if failed_folders else set()),
                     )
                 else:
                     assert last_import_time is not None
                     logger.info(f"SharePoint '{loader_id}': 2-pass delta since {last_import_time.isoformat()}")
-                    current_ids = set(get_all_sharepoint_document_ids(**sharepoint_args))
+                    current_ids = set(get_all_sharepoint_document_ids(failed_folders=failed_folders, **sharepoint_args))
                     changed_docs = load_from_sharepoint(
-                        loader_id=loader_id, since=last_import_time, progress=progress, **sharepoint_args,
+                        loader_id=loader_id, since=last_import_time, progress=progress,
+                        failed_sources=failed_sources,
+                        failed_folders=failed_folders,
+                        retry_sources=import_state.get_failed_sources(loader_id),
+                        **sharepoint_args,
                     )
+                    if failed_folders:
+                        # The listing is incomplete: a missing document may be in one of these folders
+                        current_ids |= set(existing_map)
+                        _keep_earlier_failures(import_state, loader_id, changed_docs, failed_sources)
                     loaded_document_count = len(changed_docs)
                     stats, document_count = _apply_two_pass_delta(
                         "SharePoint", loader_id, existing_map, current_ids, changed_docs,
@@ -761,10 +803,12 @@ def process_delta_imports(
                     silent_errors=entry.get("silent_errors", True),
                     loader_id=loader_id,
                     progress=progress,
+                    failed_sources=failed_sources,
                 )
                 loaded_document_count = len(all_docs)
                 stats, document_count = _apply_full_load(
                     all_docs, existing_map, is_initial, loader_id, user_config, opt_config, progress=progress,
+                    failed_sources=failed_sources,
                 )
 
             elif loader_type == "HTMLLoader":
@@ -772,10 +816,11 @@ def process_delta_imports(
                 depth = entry.get("depth", 0)
                 if not url:
                     raise _LoaderSkipped("HTMLLoader: missing 'url'")
-                all_docs = load_html_content(url, depth=depth, loader_id=loader_id, progress=progress)
+                all_docs = load_html_content(url, depth=depth, loader_id=loader_id, progress=progress, failed_sources=failed_sources)
                 loaded_document_count = len(all_docs)
                 stats, document_count = _apply_full_load(
                     all_docs, existing_map, is_initial, loader_id, user_config, opt_config, progress=progress,
+                    failed_sources=failed_sources,
                 )
 
             elif loader_type == "CSVLoader":
@@ -795,10 +840,14 @@ def process_delta_imports(
             else:
                 raise _LoaderSkipped(f"unknown loader_type '{loader_type}'")
 
-            import_state.finish_run(loader_id, stats, document_count)
+            import_state.finish_run(
+                loader_id, stats, document_count, failed_sources=failed_sources, failed_folders=failed_folders,
+            )
             logger.info(f"Delta import '{loader_id}': completed successfully.")
             if progress is not None:
                 progress.finish_loader(loaded_document_count)
+                progress.record_failed_documents(failed_sources)
+                progress.record_failed_folders(failed_folders)
 
         except _LoaderSkipped as skipped:
             logger.warning(f"process_delta_imports: loader '{loader_id}' skipped: {skipped}")
@@ -808,7 +857,7 @@ def process_delta_imports(
             logger.error(f"process_delta_imports: error processing loader '{loader_id}': {e}", exc_info=True)
             if progress is not None:
                 progress.record_loader_failure(loader_id, str(e))
-            import_state.fail_run(loader_id, f"{type(e).__name__}: {e}")
+            import_state.fail_run(loader_id, f"{type(e).__name__}: {e}", access_error=isinstance(e, LoaderAccessError))
             _purge_if_threshold_exceeded(loader_id, entry, import_state, user_config, opt_config, progress=progress, error=e)
 
 
@@ -819,6 +868,7 @@ def _delta_by_source(
     user_config: Dict[str, Any],
     opt_config: Dict[str, Any],
     progress: Optional["ImportProgress"] = None,
+    failed_sources: Collection[str] = (),
 ) -> RunStats:
     """
     Hash-based delta import for normal loaders (DirectoryLoader, HTMLLoader, CSVLoader).
@@ -831,6 +881,8 @@ def _delta_by_source(
     - Calls ``update_documents`` for sources whose content_hash has changed or that
       are entirely new (update_documents handles delete-then-reindex internally).
     - Leaves unchanged sources untouched.
+    - Leaves sources in ``failed_sources`` untouched: they still exist but could not be
+      read, so their absence from ``all_docs`` does not mean they were deleted.
 
     Args:
         all_docs (List[Document]): All documents returned by the loader for this run.
@@ -839,6 +891,7 @@ def _delta_by_source(
         user_config (Dict[str, Any]): User configuration dict (must contain
                                       ``collection_name``).
         opt_config (Dict[str, Any]): Optimisation configuration dict.
+        failed_sources (Collection[str]): Sources the loader could not read in this run.
 
     Returns:
         RunStats: Number of added, changed, deleted and unchanged sources.
@@ -858,7 +911,9 @@ def _delta_by_source(
     }
 
     # Bulk-delete sources that are no longer present in the fresh load
-    deleted_sources: List[str] = [s for s in existing_map if s not in new_docs_by_source]
+    missing_sources = [s for s in existing_map if s not in new_docs_by_source]
+    deleted_sources: List[str] = [s for s in missing_sources if s not in failed_sources]
+    kept_count = len(missing_sources) - len(deleted_sources)
     if deleted_sources:
         delete_documents(loader_id, deleted_sources, user_config, opt_config)
 
@@ -881,7 +936,7 @@ def _delta_by_source(
         added=added_count,
         changed=changed_count,
         deleted=len(deleted_sources),
-        unchanged=len(new_docs_by_source) - added_count - changed_count,
+        unchanged=len(new_docs_by_source) - added_count - changed_count + kept_count,
     )
     if progress is not None:
         progress.emit(

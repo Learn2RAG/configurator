@@ -126,6 +126,10 @@ For MediaWiki, the delta flow contains a fail-safe guard: if the source is unava
 
 The import timestamp for each loader is only persisted after a **successful** run. A failed run will therefore be retried in full on the next call.
 
+**Unreadable documents** (SharepointLoader, DirectoryLoader, HTMLLoader): a document that exists at the source but cannot be downloaded or parsed does not fail the run. Its indexed version is left unchanged, the error is reported in the progress messages and stored in the import state (`failed_sources`, and as a count in `last_run.failed`), and the document is loaded again in the next run even if it has not been modified. SharePoint images contain no extractable text and are not indexed.
+
+**SharePoint folders:** if a subfolder exists but cannot be listed (e.g. missing permission), the other folders are still imported and the folder is reported like an unreadable document (`failed_folders` in the import state). Until all folders can be listed again, no documents of this source are deleted and the import timestamp is not advanced, so every delta run loads all changes since the last complete run (or the whole library if there has been none). If the start folder exists but cannot be listed, the run fails without changing the index. Neither case leads to purging the source. If a subfolder no longer exists, its documents are removed. If the configured start folder does not exist or cannot be reached, the run counts towards `failure_threshold`; only such access errors in consecutive runs lead to purging all documents of the source.
+
 On the **very first run** (empty state file or empty Qdrant collection) a full import is performed automatically regardless of the `--delta` flag.
 
 ---
@@ -346,7 +350,7 @@ Loads documents from a SharePoint document library using App-Only authentication
 | `tenant_id` | yes | Azure AD tenant ID |
 | `document_library_id` | yes | SharePoint document library ID |
 | `site_id` | no | SharePoint site ID (required for site-specific access) |
-| `folder_path` | no | Relative path within the library to restrict loading |
+| `folder_path` | no | Path of a folder relative to the library root (without the library name); only this folder is imported. Ignored if `folder_id` is set |
 | `folder_id` | no | Folder ID (alternative to `folder_path`) |
 | `object_ids` | no | List of specific file object IDs to load |
 | `recursive` | no | `"True"` to include subfolders (default `"False"`) |

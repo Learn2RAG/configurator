@@ -6,18 +6,21 @@ This module provides progress tracking for the import process.
 
 Author: Kyrill Meyer
 Institution: IFDT
-Version: 0.0.2
+Version: 0.0.3
 Creation Date: June 29, 2026
-Last Modified: August 31, 2026
+Last Modified: December 16, 2026
 """
 
 import logging
 import time
 from dataclasses import dataclass, field
-from typing import Optional, List, Tuple
+from typing import Dict, Optional, List, Tuple
 
 
 statusLogger = logging.getLogger("status")
+
+# Unreadable documents or folders listed by name in one progress message; the import state has all of them
+_MAX_LISTED_FAILURES = 5
 
 
 def _format_duration(seconds: float) -> str:
@@ -43,6 +46,8 @@ class ImportProgress:
     current_loader_type: Optional[str] = None
     current_source: Optional[str] = None
     failed_loaders: List[Tuple[str, str]] = field(default_factory=list)
+    failed_document_count: int = 0
+    failed_folder_count: int = 0
 
     def elapsed_seconds(self) -> float:
         return time.perf_counter() - self.started_at
@@ -104,10 +109,34 @@ class ImportProgress:
         self.failed_loaders.append((loader_id, error))
         self.emit("Phase 2/4 Load", f"Loader failed | loader {loader_id} | error {error}", source=self.current_source)
 
+    def record_failed_documents(self, failed_sources: Dict[str, str]) -> None:
+        """Report documents that could not be read; the loader run itself still succeeds."""
+        if not failed_sources:
+            return
+        self.failed_document_count += len(failed_sources)
+        self._emit_failures("Documents not readable, index left unchanged", failed_sources)
+
+    def record_failed_folders(self, failed_folders: Dict[str, str]) -> None:
+        """Report folders that could not be listed; the loader run itself still succeeds."""
+        if not failed_folders:
+            return
+        self.failed_folder_count += len(failed_folders)
+        self._emit_failures("Folders not listable, no documents deleted in this run", failed_folders)
+
+    def _emit_failures(self, message: str, failures: Dict[str, str]) -> None:
+        listed = [f"{source} ({error})" for source, error in list(failures.items())[:_MAX_LISTED_FAILURES]]
+        if len(failures) > len(listed):
+            listed.append(f"and {len(failures) - len(listed)} more")
+        self.emit("Phase 2/4 Load", f"{message} | count {len(failures)} | {', '.join(listed)}")
+
     def finish_import(self, total_documents: Optional[int] = None) -> None:
         details = "Import finished"
         if total_documents is not None:
             details += f" | documents {total_documents}"
+        if self.failed_document_count:
+            details += f" | unreadable documents {self.failed_document_count}"
+        if self.failed_folder_count:
+            details += f" | unreadable folders {self.failed_folder_count}"
         if self.failed_loaders:
             failures = ", ".join(f"{loader_id} ({error})" for loader_id, error in self.failed_loaders)
             details += f" | failed loaders {len(self.failed_loaders)} | {failures}"

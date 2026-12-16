@@ -5,21 +5,22 @@ Description:
 This module handles loading documents from directories.
 
 Author: Kyrill Meyer
-Version: 0.0.9
+Version: 0.0.10
 Institution: IFDT
 Creation Date: June 10, 2025
-Last Modified: Decemer 12, 2026
+Last Modified: December 16, 2026
 """
 import hashlib
 import logging
 import os
 import sys
 from datetime import datetime
-from typing import List, Union, Optional, TYPE_CHECKING
+from functools import partial
+from typing import Any, Callable, Dict, Iterator, List, Union, Optional, TYPE_CHECKING
 from learn2rag.safe_streams import install_safe_std_streams
 from ..globals import stop_loading
 from ..loaders.errors import LoaderAccessError, LoaderProcessingError
-from langchain_community.document_loaders import DirectoryLoader, PyPDFLoader
+from langchain_community.document_loaders import DirectoryLoader, PyPDFLoader, UnstructuredFileLoader
 from langchain_core.documents import Document
 
 if TYPE_CHECKING:
@@ -59,6 +60,30 @@ def is_directory_readable(path: str) -> bool:
     except OSError:
         return False
 
+
+class _FailureRecordingLoader:
+    """Per-file loader that records the file in ``failed_sources`` before re-raising its error.
+
+    ``DirectoryLoader`` with ``silent_errors`` only logs unreadable files, which makes
+    them indistinguishable from deleted files for the delta import.
+    """
+
+    def __init__(self, loader_cls: Callable[..., Any], failed_sources: Dict[str, str], file_path: str, **kwargs: Any) -> None:
+        self._loader_cls = loader_cls
+        self._failed_sources = failed_sources
+        self._file_path = file_path
+        self._kwargs = kwargs
+
+    def lazy_load(self) -> Iterator[Document]:
+        try:
+            # load() instead of lazy_load(): a file that fails halfway must not yield partial content
+            documents = self._loader_cls(self._file_path, **self._kwargs).load()
+        except Exception as e:
+            self._failed_sources[self._file_path] = f"{type(e).__name__}: {e}"
+            raise
+        yield from documents
+
+
 def ensure_pandoc_available() -> None:
     """Checks if pandoc is available and downloads it with pypandoc if necessary."""
     try:
@@ -77,13 +102,15 @@ def ensure_pandoc_available() -> None:
         logger.warning("pypandoc is not installed. Install it with 'poetry add pypandoc' to manage pandoc automatically.")
 
 
-def load_from_directory(path: str, recursive: Union[bool, str], silent_errors: bool = False, loader_id: str = "N/A", progress: Optional["ImportProgress"] = None) -> List[Document]:
+def load_from_directory(path: str, recursive: Union[bool, str], silent_errors: bool = False, loader_id: str = "N/A", progress: Optional["ImportProgress"] = None, failed_sources: Optional[Dict[str, str]] = None) -> List[Document]:
     """
     Load documents from a directory and set metadata.
 
     Args:
         path (str): Path to the directory.
         recursive (bool): Whether to load documents recursively.
+        failed_sources (dict): Filled with ``{file path: error}`` for every file that
+                               exists but could not be read.
 
     Returns:
         list: List of documents with metadata.
@@ -95,6 +122,7 @@ def load_from_directory(path: str, recursive: Union[bool, str], silent_errors: b
     if progress is not None:
         progress.emit("Phase 2/4 Load", f"Scanning directory | recursive {recursive}", source=path)
 
+    failures: Dict[str, str] = failed_sources if failed_sources is not None else {}
     documents = []
     if not os.path.isdir(path):
         raise LoaderAccessError(f"Directory '{path}' does not exist or is not accessible.")
@@ -107,6 +135,7 @@ def load_from_directory(path: str, recursive: Union[bool, str], silent_errors: b
     # reported through ImportProgress only (see _console_progress_enabled).
     loader = DirectoryLoader(
         path,
+        loader_cls=partial(_FailureRecordingLoader, UnstructuredFileLoader, failures),  # type: ignore[arg-type]
         show_progress=_console_progress_enabled(),
         loader_kwargs=text_loader_kwargs,
         recursive=recursive,
@@ -128,7 +157,7 @@ def load_from_directory(path: str, recursive: Union[bool, str], silent_errors: b
     pdf_loader = DirectoryLoader(
         path,
         glob="*.pdf",
-        loader_cls=PyPDFLoader,  # type: ignore[arg-type]
+        loader_cls=partial(_FailureRecordingLoader, PyPDFLoader, failures),  # type: ignore[arg-type]
         loader_kwargs={"mode": "single"},
         recursive=recursive,
         silent_errors=silent_errors,
@@ -214,6 +243,7 @@ def load_from_directory(path: str, recursive: Union[bool, str], silent_errors: b
         except Exception as e:
             error_str = str(e)
             doc_source = getattr(doc, 'metadata', {}).get('source', 'Unknown')
+            failures[doc_source] = f"{type(e).__name__}: {e}"
             if (
                 "tesseract is not installed" in error_str
                 or "pandoc is not installed" in error_str
