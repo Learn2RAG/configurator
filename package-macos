@@ -16,19 +16,19 @@ if [ "$(uname -s)" != Darwin ]; then
     exit 1
 fi
 
-# The minimum macOS versions are defined by the dependencies (onnxruntime, opencv-python, pikepdf)
+# The minimum macOS version is the one of the bundled Ollama, see `otool -l`
+MACOS_VERSION=14.0
+
 case "$(uname -m)" in
     x86_64)
         BUNDLE_NAME=learn2rag-macos-intel
         CONDA_PLATFORM=osx-64
         TARGET=x86_64-apple-darwin
-        MACOS_VERSION=13.0
         ;;
     arm64)
         BUNDLE_NAME=learn2rag-macos-arm64
         CONDA_PLATFORM=osx-arm64
         TARGET=aarch64-apple-darwin
-        MACOS_VERSION=14.0
         ;;
     *)
         echo "Unsupported architecture: $(uname -m)" >&2

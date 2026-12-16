@@ -1,7 +1,7 @@
 # Changelog
 ## [Unreleased]
 ### Added
-- `package-macos` builds bundles for Intel (macOS 13+) and Apple Silicon (macOS 14+)
+- `package-macos` builds bundles for Intel and Apple Silicon (macOS 14+)
 - `fusion_weights` and optional `rrf_k` in `opt_config.json` to weight the original question against subqueries and keywords; invalid values fall back to their default with a warning
 - `max_search_rounds` in `opt_config.json` (default 3): authorized search searches again if fewer than `top_k` results are authorized
 
