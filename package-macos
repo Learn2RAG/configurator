@@ -1,0 +1,155 @@
+#!/bin/bash
+# Builds the macOS bundle for the architecture of this machine, see README.org
+#
+# Unlike package-linux and package-windows this does not use pyapp: the bundle contains a ready
+# to use Python environment. PyPI has no PyTorch wheels for Intel Macs, conda-forge does.
+set -eu
+
+cd "$(dirname "$0")"
+
+OLLAMA_VERSION=v0.40.16
+QDRANT_VERSION=v1.17.1
+PYTHON_VERSION=3.13.5
+
+if [ "$(uname -s)" != Darwin ]; then
+    echo "This script has to run on macOS" >&2
+    exit 1
+fi
+
+# The minimum macOS versions are defined by the dependencies (onnxruntime, opencv-python, pikepdf)
+case "$(uname -m)" in
+    x86_64)
+        BUNDLE_NAME=learn2rag-macos-intel
+        CONDA_PLATFORM=osx-64
+        TARGET=x86_64-apple-darwin
+        MACOS_VERSION=13.0
+        ;;
+    arm64)
+        BUNDLE_NAME=learn2rag-macos-arm64
+        CONDA_PLATFORM=osx-arm64
+        TARGET=aarch64-apple-darwin
+        MACOS_VERSION=14.0
+        ;;
+    *)
+        echo "Unsupported architecture: $(uname -m)" >&2
+        exit 1
+        ;;
+esac
+
+for tool in uv micromamba npm; do
+    if ! command -v $tool >/dev/null; then
+        echo "$tool is required, try: brew install uv micromamba node" >&2
+        exit 1
+    fi
+done
+
+if [ ! -f services/llama.cpp/tools/ui/package.json ]; then
+    echo "Submodule is missing, run: git submodule update --init services/llama.cpp" >&2
+    exit 1
+fi
+
+BUNDLE_DIR=~/.cache/learn2rag-dist
+BUNDLE=$BUNDLE_DIR/$BUNDLE_NAME
+DOWNLOADS=$BUNDLE_DIR/downloads
+WORK=$BUNDLE_DIR/$BUNDLE_NAME-work
+rm -rf "$BUNDLE" "$BUNDLE.zip" "$WORK"
+mkdir -p "$BUNDLE/services" "$DOWNLOADS" "$WORK"
+
+download() { # URL FILE
+    if [ ! -f "$2" ]; then
+        curl --fail --location --output "$2.part" "$1"
+        mv "$2.part" "$2"
+    fi
+}
+
+echo ">>> Building the Learn2RAG wheel..."
+# Not using ./build-python: it needs the project environment, which can't be installed on Intel Macs
+BABEL_VERSION=$(sed -n '/^name = "babel"$/{n;s/^version = "\(.*\)"$/\1/p;}' uv.lock)
+for module in ui userui; do
+    uvx --from "babel==$BABEL_VERSION" pybabel compile --directory=learn2rag/$module/translations
+done
+uv build --wheel --out-dir "$WORK/dist"
+
+if [ ! -d services/llama.cpp/tools/ui/dist ]; then
+    echo ">>> Building the llama.cpp UI..."
+    (cd services && ./install-llamacpp)
+fi
+
+echo ">>> Creating the Python environment..."
+uv export --frozen --no-dev --no-emit-project --no-hashes --no-header --no-annotate --output-file "$WORK/export.txt" >/dev/null
+uv run --no-project --python $PYTHON_VERSION package-macos-requirements.py \
+    "$WORK/conda.txt" "$WORK/pypi.txt" < "$WORK/export.txt"
+
+# Copies instead of hard links: signing the bundle must not modify the package caches
+CONDA_OVERRIDE_OSX=$MACOS_VERSION micromamba create --yes --always-copy --no-rc \
+    --prefix "$BUNDLE/python" --platform $CONDA_PLATFORM \
+    --override-channels --channel conda-forge \
+    python=$PYTHON_VERSION $(cat "$WORK/conda.txt")
+
+# --no-deps: uv.lock is already complete, nothing may replace the packages from conda-forge.
+# Only the listed pure Python packages may be built from source.
+MACOSX_DEPLOYMENT_TARGET=$MACOS_VERSION uv pip install \
+    --python "$BUNDLE/python/bin/python" --python-platform $TARGET --break-system-packages \
+    --link-mode copy --compile-bytecode --no-deps \
+    --only-binary :all: \
+    --no-binary antlr4-python3-runtime --no-binary langdetect --no-binary pynisher \
+    -r "$WORK/pypi.txt" "$WORK"/dist/learn2rag-*.whl
+
+echo ">>> Adding the services..."
+# The archive has no bin directory, but ../learn2rag/ui expects one
+mkdir -p "$BUNDLE/services/ollama/bin"
+download https://github.com/ollama/ollama/releases/download/$OLLAMA_VERSION/ollama-darwin.tgz \
+    "$DOWNLOADS/ollama-darwin-$OLLAMA_VERSION.tgz"
+tar -C "$BUNDLE/services/ollama/bin" -xzf "$DOWNLOADS/ollama-darwin-$OLLAMA_VERSION.tgz"
+
+mkdir -p "$BUNDLE/services/qdrant"
+download https://github.com/qdrant/qdrant/releases/download/$QDRANT_VERSION/qdrant-$TARGET.tar.gz \
+    "$DOWNLOADS/qdrant-$TARGET-$QDRANT_VERSION.tar.gz"
+tar -C "$BUNDLE/services/qdrant" -xzf "$DOWNLOADS/qdrant-$TARGET-$QDRANT_VERSION.tar.gz"
+
+while read -r file; do
+    mkdir -p "$BUNDLE/$(dirname "$file")"
+    cp -R "$file" "$BUNDLE/$file"
+done < Distfiles
+
+cp configurator.macos "$BUNDLE/configurator"
+cp start.macos "$BUNDLE/start"
+cp uninstall.macos "$BUNDLE/uninstall"
+cp remove-user-data.sh "$BUNDLE/remove-user-data.sh"
+chmod +x "$BUNDLE/configurator" "$BUNDLE/start" "$BUNDLE/uninstall" "$BUNDLE/remove-user-data.sh"
+
+echo ">>> Testing the bundle..."
+# Users extract the bundle anywhere, so test it in another directory, with a space in its name
+TEST_DIR="$WORK/moved bundle"
+mv "$BUNDLE" "$TEST_DIR"
+(
+    cd "$TEST_DIR"
+    ./configurator learn2rag.noop
+    test -f python/lib/python3.13/site-packages/certifi/cacert.pem
+    ./python/bin/python -P - <<'PYTHON'
+import cv2, numba, numpy, onnxruntime, sklearn.cluster, torch, torchvision
+from cryptography.fernet import Fernet
+import learn2rag.importer.main
+import learn2rag.pipeline.embeddings
+import learn2rag.pipeline.search
+import learn2rag.ui
+
+# Several libraries with OpenMP in one process
+x = numpy.random.rand(200, 8)
+sklearn.cluster.KMeans(2, n_init=1).fit(x)
+torch.nn.functional.softmax(torch.rand(500, 500) @ torch.rand(500, 500), dim=1).numpy()
+Fernet(Fernet.generate_key()).encrypt(b'test')
+print('Python environment works')
+PYTHON
+    ./services/ollama/bin/ollama --version
+    ./services/qdrant/qdrant --version
+)
+# Created by the logging configuration
+rm -f "$TEST_DIR/error.log"
+mv "$TEST_DIR" "$BUNDLE"
+
+echo ">>> Creating the archive..."
+# -y: keep symbolic links
+(cd "$BUNDLE_DIR" && zip -qry "$BUNDLE_NAME.zip" "$BUNDLE_NAME")
+rm -rf "$WORK"
+echo "Done: $BUNDLE.zip"

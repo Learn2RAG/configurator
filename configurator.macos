@@ -1,0 +1,14 @@
+#!/bin/sh
+# Runs Learn2RAG with the Python environment of the macOS bundle, see package-macos
+set -eu
+
+BUNDLE="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+
+unset PYTHONHOME PYTHONPATH
+export PYTHONNOUSERSITE=1
+# The default path in OpenSSL is the one from the build machine
+export SSL_CERT_FILE="${SSL_CERT_FILE:-$BUNDLE/python/lib/python3.13/site-packages/certifi/cacert.pem}"
+
+# exec: Learn2RAG manages its processes by PID
+# -P: do not import modules from the current directory
+exec "$BUNDLE/python/bin/python" -P -m learn2rag "$@"

@@ -89,7 +89,7 @@ Outside `learn2rag/`:
 - `services/`: Qdrant, Ollama and llama.cpp binaries plus their install scripts. `services/llama.cpp` is a submodule; its built web UI is what end users chat in.
 - `drupal/`, `mediawiki/`: docker-compose test instances of those sources.
 - `ansible/`, `systemd/`: server deployment.
-- `pyapp/`, `package-*`, `build-python`: build the single `configurator` binary for release bundles.
+- `pyapp/`, `package-*`, `build-python`: build the single `configurator` binary for release bundles. `package-macos` ships a ready-to-use Python environment with a `configurator` shell script instead.
 
 ## How the pieces connect
 
