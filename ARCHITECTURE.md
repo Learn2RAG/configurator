@@ -76,7 +76,7 @@ All Python code lives under `learn2rag/`.
 | `ui/` | **Admin UI** (Flask, server-rendered Jinja + htmx, German/English via Babel). CRUD for models, sources and pipelines. Starting a pipeline renders a compose template and hands it to `compose`. On startup it also launches Ollama. |
 | `ui/templates/compose/` | **Process templates** (Jinja-rendered YAML). `pipelines/pipeline.yml` (chat only), `import.yml` (one-off import), `continuous.yml` (scheduled import + chat), `optimization.yml`. `components/ollama*.yml` start Ollama or pull a model. |
 | `data/` | Tiny persistence layer: each model, source or pipeline is one YAML file under `<instance>/data/<category>/<uuid>.yml`. |
-| `compose/` | **Process orchestrator**, a minimal docker-compose for local processes. It writes the files listed in a template, starts `services` (command, env, working dir), runs curl healthchecks and tracks PIDs and status in SQLite (`compose.db`). Handles POSIX process groups and Windows. |
+| `compose/` | **Process orchestrator**, a minimal docker-compose for local processes. It writes the files listed in a template, starts `services` (command, env, working dir), runs curl healthchecks (the chat UI's is `GET /health`) and tracks PIDs and status in SQLite (`compose.db`). Handles POSIX process groups and Windows. |
 | `importer/` | **Ingestion job.** It reads `importer_config.json`, runs one loader per source (`loaders/*.py`) and passes the documents to `pipeline.ingestion`. In `--delta` mode it keeps `import_state.json` (hashes and timestamps) and only re-indexes changed documents. |
 | `pipeline/` | **RAG core.** It covers chunking and ingestion, embeddings (sentence-transformers / BGE-M3: dense, sparse, ColBERT), the Qdrant client, query rewriting, search with reranking, per-source authorization filters (Drupal, SharePoint), generation with LangChain chat models (`llm.py`), and provenance and profiling logs (`prov.py`). `operators/` composes these into async steps. `BasicPipeline` = `SearchOperator` → `GenerationOperator`. `api.py` exposes it over HTTP. |
 | `userui/` | **End-user chat app** (FastAPI + uvicorn). It mounts `pipeline.api` under `/api`, serves the llama.cpp web UI as static files under `/chat`, and provides OAuth login (`auth/`) so the pipeline can filter results by what each user may see. |
@@ -106,7 +106,7 @@ Outside `learn2rag/`:
 `configurator learn2rag.importer --config importer_config.json --delta`. The loaders fetch documents from the sources, then `pipeline.ingestion.index` chunks them, embeds them and upserts them into the Qdrant collection. A continuous pipeline runs the same command with `--schedule-interval PT<n>M` (every 12 h by default).
 
 ### 3. Query (chat)
-1. The browser loads the llama.cpp UI from `/chat`. That UI calls the relative paths `v1/models` and `v1/chat/completions`. A middleware (`PrefixRewriteMiddleware`) rewrites these from `/chat/...` to `/api/...`.
+1. If chat credentials are set, `BasicAuthMiddleware` checks the login first, for every path (see *Authentication*). The browser loads the llama.cpp UI from `/chat`. That UI calls the relative paths `v1/models` and `v1/chat/completions`. A middleware (`PrefixRewriteMiddleware`) rewrites these from `/chat/...` to `/api/...`.
 2. `pipeline/api.py` receives an OpenAI-style chat request and runs `BasicPipeline`:
    - **Search**: optionally rewrite the question using the chat history, embed it, query Qdrant, rerank, then drop documents the user may not access (`authorization.py` with the per-source filters, using the OAuth tokens stored in the user's session).
    - **Generate**: build a prompt with the retrieved context and call the configured LLM.
@@ -120,6 +120,7 @@ Outside `learn2rag/`:
 |---|---|---|
 | Admin UI (`:9000`) | `/`, `/models`, `/sources`, `/pipelines`, `/pipelines/<name>`, `/pipelines/<name>/logs/<file>`, `/pipelines/<name>/training`, `/ps`, `/shutdown` | HTML pages and form POSTs |
 | Chat UI (`:9001+`) | `GET /` | Landing page with OAuth login buttons |
+| | `GET /health` | Healthcheck for `compose`. The only path that never needs a login |
 | | `/chat/*` | llama.cpp web UI (static), plus `/chat/props` |
 | | `GET /api/v1/models` | Returns a single model, `Learn2RAG` |
 | | `POST /api/v1/chat/completions` | OpenAI-compatible chat, streaming or not |
@@ -139,7 +140,8 @@ Outside `learn2rag/`:
 
 **Authentication**
 - Admin UI: optional HTTP basic auth via `SIMPLE_AUTH: {username, password}` in `config.yml`. By default it binds to 127.0.0.1 only.
-- Chat UI: optional basic auth (`CHAT.username/password`, falling back to `SIMPLE_AUTH`), passed as `--basic-username/--basic-password`. OAuth applications are discovered automatically from sources that have `oauth_client_id` and a client secret. After login, the token is stored in the session and used to filter search results per user.
+- Chat UI: optional basic auth (`CHAT.username/password`, falling back to `SIMPLE_AUTH`), passed as `--basic-username/--basic-password`. When set, `BasicAuthMiddleware` (`utils/starlette.py`) checks it before routing, for **every** path: the app's own routes, the mounted `/api` and `/chat` apps, and websockets (refused with close code 1008). Only `GET /health` is public, so the pipeline's healthcheck still works. (FastAPI's app-level `dependencies`, used before, do not cover mounted apps, so `/api` and `/chat` used to answer without a login.) Usernames and passwords are compared in constant time, in both UIs.
+- Chat UI sessions are signed with a secret kept in `<storage>/session_secret` (`--session-secret-file`; created on first start, readable only by its owner), so OAuth logins survive restarts. Before, the secret was a fixed string. OAuth applications are discovered automatically from sources that have `oauth_client_id` and a client secret. After login, the token is stored in the session and used to filter search results per user.
 - TLS for both UIs: `TLS: {CERTFILE, KEYFILE}` in `config.yml`.
 
 ## Configuration and environment variables
@@ -159,6 +161,7 @@ Process state is kept in `compose.db` (SQLite, in the CWD unless `COMPOSE_DB` is
 - `importer_config.json`: the list of loaders and source settings.
 - `basic_user_config.json`: collection name and LLM. Read via `PIPELINE_USER_CONFIG`.
 - `opt_config.json`: tunable retrieval and generation parameters (chunking, embedding model, top-k, reranker, prompt…), copied from `pipeline/opt_config.json` and overwritten by optimization. Read via `PIPELINE_OPT_CONFIG`. See `pipeline/CONFIG_PARAMS.md`.
+- `session_secret`: the chat UI's session signing key, created by the chat UI itself on first start.
 - `qdrant_config.yml`, `logging_config.yml`, `logs/{status,error,profiling,debug}.log`.
 
 **Environment variables set for pipeline processes** (see `ui/templates/compose/pipelines/*.yml`):
