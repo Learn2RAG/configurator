@@ -62,7 +62,12 @@ def test_sharepoint_uses_microsoft_defaults_and_credentials_of_the_data_source()
         'server_metadata_url':
             'https://login.microsoftonline.com/contoso.onmicrosoft.com/v2.0/.well-known/openid-configuration',
         'client_kwargs': {'scope': 'openid profile'},
+        'authorize_params': {'prompt': 'select_account'},
     }
+
+
+def test_drupal_login_has_no_account_picker() -> None:
+    assert 'authorize_params' not in _discover()
 
 
 def test_sharepoint_without_credentials_is_skipped() -> None:

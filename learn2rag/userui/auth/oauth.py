@@ -54,6 +54,8 @@ def _discover_sharepoint(loader_config: Mapping[str, Any]) -> tuple[dict[str, st
         'client_secret': client_secret,
         'server_metadata_url': f'{url}/v2.0/.well-known/openid-configuration',
         'client_kwargs': {'scope': 'openid profile'},
+        # Always show the account picker instead of silently using the last active Microsoft account
+        'authorize_params': {'prompt': 'select_account'},
     }
 
 
