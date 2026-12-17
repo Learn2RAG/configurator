@@ -6,7 +6,6 @@ import unittest
 import sys
 
 import psutil
-
 from .. import Project, con, process_running, process_start
 
 
@@ -139,6 +138,7 @@ class ComposeTestCase(unittest.TestCase):
         self.project.start()
         service_pid, = con.execute('SELECT pid FROM services WHERE project = ?', (name,)).fetchone()
         self._kill(psutil.Process(service_pid))
+
         # its own session, so that killing its process group cannot hit pytest
         unrelated = psutil.Popen([sys.executable, '-c', 'import time; time.sleep(60)'], start_new_session=True)
         con.execute('UPDATE services SET pid = ? WHERE project = ?', (unrelated.pid, name))
