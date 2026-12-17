@@ -113,7 +113,11 @@ class ComposeTestCase(unittest.TestCase):
     def _kill(self, process: psutil.Process) -> None:
         """Kill the process and its children (the shell's sleep), which
         would otherwise keep running and hold pytest's output open."""
-        processes = [*process.children(recursive=True), process]
+        try:
+            processes = [*process.children(recursive=True), process]
+        except psutil.NoSuchProcess:
+            # already gone, e.g. killed by a failing test
+            return
         for p in processes:
             with contextlib.suppress(psutil.NoSuchProcess):
                 p.kill()
@@ -138,7 +142,10 @@ class ComposeTestCase(unittest.TestCase):
         self.project.start()
         service_pid, = con.execute('SELECT pid FROM services WHERE project = ?', (name,)).fetchone()
         self._kill(psutil.Process(service_pid))
-
+        # A reused pid belongs to a process started later than the recorded
+        # one. Start times count clock ticks (0.01 s on Linux): on CI the new
+        # process otherwise started in the same tick and counted as the service.
+        time.sleep(0.1)
         # its own session, so that killing its process group cannot hit pytest
         unrelated = psutil.Popen([sys.executable, '-c', 'import time; time.sleep(60)'], start_new_session=True)
         con.execute('UPDATE services SET pid = ? WHERE project = ?', (unrelated.pid, name))
