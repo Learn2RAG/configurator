@@ -19,6 +19,8 @@ mkdir -p $BUNDLE/services/qdrant
 unzip -o $BUNDLE_DIR/qdrant-windows-v1.17.1.zip -d $BUNDLE/services/qdrant
 
 cp start.windows.bat $BUNDLE/start.bat
+# Bundle the registry fix required by the Windows startup preflight.
+cp enable-long-paths.reg $BUNDLE/enable-long-paths.reg
 cp uninstall.windows.bat $BUNDLE/uninstall.bat
 cp remove-learn2rag-software.bat "$BUNDLE/remove-learn2rag-software.bat"
 cp remove-user-data.bat "$BUNDLE/remove-user-data.bat"
