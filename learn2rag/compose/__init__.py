@@ -50,6 +50,8 @@ CREATE TABLE IF NOT EXISTS services (
   name TEXT NOT NULL,
   pid INTEGER NOT NULL
 );
+''', '''
+ALTER TABLE services ADD process_start TEXT;
 ''']
 
 
@@ -99,7 +101,32 @@ def init_db(con: sqlite3.Connection) -> None:
             logger.debug('Database initialization: %s', e)
 
 
-def process_running(pid: int) -> bool:
+def process_start(pid: int) -> str | None:
+    """A key that identifies the process `pid` among all processes that ever
+    had this pid, or None if there is no such process.
+
+    It is the start time from psutil's Process._get_ident(), which psutil
+    itself uses against pid reuse: since boot on Linux, NetBSD and macOS, so
+    it does not shift when the system clock is set, and create_time()
+    elsewhere.
+    """
+    try:
+        _, start = psutil.Process(pid)._get_ident()  # type: ignore[attr-defined]
+    except psutil.Error:
+        return None
+    return repr(start)
+
+
+def process_running(pid: int, start: str | None = None) -> bool:
+    """Whether the process recorded as `pid` is still running.
+
+    The operating system reuses pids, e.g. after a reboot or when the
+    configurator was not shut down cleanly. When the start of the process
+    (see process_start) was recorded with the pid, a process with that pid
+    but another start is a different process and the recorded one is gone.
+    Without a recorded start, a pid owned by another user counts as reused
+    (POSIX only).
+    """
     # I comment it because it seems for windows kill(pid,0) does not work
     # try:
     #     process = psutil.Process(pid)
@@ -110,10 +137,20 @@ def process_running(pid: int) -> bool:
     #     return process.is_running()
     try:
         process = psutil.Process(pid)
-    except psutil.NoSuchProcess:
+        if start is not None:
+            if process_start(pid) != start:
+                logger.debug('Pid %s was reused by another process, treating the recorded process as stopped', pid)
+                return False
+        elif hasattr(os, 'getuid') and process.uids().real != os.getuid():
+            # No start was recorded (rows from older versions). Our services
+            # run as our own user, so a pid owned by another user was reused,
+            # e.g. by a system process after a reboot.
+            logger.debug('Pid %s is owned by uid %s, treating the recorded process as stopped', pid, process.uids().real)
+            return False
+    except psutil.Error:
         return False
     else:
-        return process.is_running()
+        return bool(process.is_running())
 
 def healthy(value: list[str]) -> bool:
     assert len(value) == 4
@@ -200,7 +237,7 @@ class Project():
                     if ret is not None:
                         exit_statuses[pid] = ret
 
-        if stopped := list(filter(lambda row: not process_running(row['pid']), rows)):
+        if stopped := list(filter(lambda row: not process_running(row['pid'], row['process_start']), rows)):
             logger.info('Stopping project %s due to stopped services: %s', self.name, [row['name'] for row in stopped])
             self.stop(stopped=stopped)
 
@@ -294,10 +331,12 @@ class Project():
                 raise e
             self.services.append(proc)
             active_popens[proc.pid] = proc
-            cur.execute('INSERT INTO services (project, name, pid) VALUES (:project, :name, :pid)', {
+            cur.execute('INSERT INTO services (project, name, pid, process_start) VALUES (:project, :name, :pid, :process_start)', {
                 'project': self.name,
                 'name': name,
                 'pid': proc.pid,
+                # None if the process already exited; it is then checked by pid only
+                'process_start': process_start(proc.pid),
             })
             # we dont delete because for windows we need to retrive the exit code
             # del proc
@@ -324,6 +363,10 @@ class Project():
         cur.execute('SELECT * FROM services WHERE project = :project', {'project': self.name})
         for row in cur.fetchall():
             if row['name'] not in {process['name'] for process in stopped}:
+                if not process_running(row['pid'], row['process_start']):
+                    # never kill whatever process reuses the pid now
+                    logger.debug('Not killing process which is no longer running: %s', dict(row))
+                    continue
                 try:
                     kill_process(row['pid'])
                     # TODO wait for services to actually terminate

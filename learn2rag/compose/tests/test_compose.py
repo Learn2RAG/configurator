@@ -1,9 +1,12 @@
+import contextlib
+import os
 import pathlib
 import time
 import unittest
 import sys
 
-from .. import Project
+import psutil
+from .. import Project, con, process_running, process_start
 
 
 data_dir = pathlib.Path(__file__).parent.resolve() / 'data'
@@ -78,3 +81,111 @@ class ComposeTestCase(unittest.TestCase):
         assert not self.project.running
         assert not self.project.succeeded
         assert not self.project.failed
+
+    def test_process_running_process_start(self) -> None:
+        pid = os.getpid()
+        start = process_start(pid)
+        assert start is not None
+        assert process_running(pid)
+        assert process_running(pid, start)
+        # same pid, but another process
+        assert not process_running(pid, '0.0')
+
+    @unittest.skipUnless(hasattr(os, 'getuid') and os.getuid() != 0, 'needs POSIX and a non-root user')
+    def test_process_running_other_user_without_create_time(self) -> None:
+        # pid 1 (init) is owned by root
+        assert not process_running(1)
+        assert process_running(os.getpid())
+
+    def _simulate_reused_pid(self, name: str) -> psutil.Process:
+        """Start a project and make its recorded service look like a process
+        that is gone, while its pid now belongs to a live process."""
+        self.project = Project.create(get_yaml_path('sleep'), name)
+        assert self.project is not None
+        self.project.start()
+        pid, start = con.execute(
+            'SELECT pid, process_start FROM services WHERE project = ?', (name,)).fetchone()
+        assert start == process_start(pid)
+        con.execute("UPDATE services SET process_start = '0.0' WHERE project = ?", (name,))
+        con.commit()
+        return psutil.Process(pid)
+
+    def _kill(self, process: psutil.Process) -> None:
+        """Kill the process and its children (the shell's sleep), which
+        would otherwise keep running and hold pytest's output open."""
+        try:
+            processes = [*process.children(recursive=True), process]
+        except psutil.NoSuchProcess:
+            # already gone, e.g. killed by a failing test
+            return
+        for p in processes:
+            with contextlib.suppress(psutil.NoSuchProcess):
+                p.kill()
+        psutil.wait_procs(processes, timeout=5)
+
+    def test_reused_pid_is_not_running(self) -> None:
+        name = 'test_reused_pid_is_not_running'
+        process = self._simulate_reused_pid(name)
+        try:
+            self.project = Project.get(name)
+            assert self.project is not None
+            assert not self.project.running
+            assert process.is_running()
+        finally:
+            self._kill(process)
+
+    def _simulate_pid_taken_by_unrelated_process(self, name: str) -> psutil.Popen:
+        """Start a project, end its service and give the recorded pid to an
+        unrelated process, as after a reboot or an unclean shutdown."""
+        self.project = Project.create(get_yaml_path('sleep'), name)
+        assert self.project is not None
+        self.project.start()
+        service_pid, = con.execute('SELECT pid FROM services WHERE project = ?', (name,)).fetchone()
+        self._kill(psutil.Process(service_pid))
+        # A reused pid belongs to a process started later than the recorded
+        # one. Start times count clock ticks (0.01 s on Linux): on CI the new
+        # process otherwise started in the same tick and counted as the service.
+        time.sleep(0.1)
+        # its own session, so that killing its process group cannot hit pytest
+        unrelated = psutil.Popen([sys.executable, '-c', 'import time; time.sleep(60)'], start_new_session=True)
+        con.execute('UPDATE services SET pid = ? WHERE project = ?', (unrelated.pid, name))
+        con.commit()
+        return unrelated
+
+    def test_pid_taken_by_unrelated_process_is_not_running(self) -> None:
+        name = 'test_pid_taken_by_unrelated_process_is_not_running'
+        unrelated = self._simulate_pid_taken_by_unrelated_process(name)
+        try:
+            # what the pipelines page does
+            self.project = Project.get(name)
+            assert self.project is not None
+            assert not self.project.running
+            assert unrelated.is_running()
+        finally:
+            self._kill(unrelated)
+
+    def test_stop_does_not_kill_unrelated_process(self) -> None:
+        name = 'test_stop_does_not_kill_unrelated_process'
+        unrelated = self._simulate_pid_taken_by_unrelated_process(name)
+        try:
+            # what the stop button does
+            self.project = Project.get(name, check=False)
+            assert self.project is not None
+            self.project.stop()
+            assert not self.project.running
+            assert unrelated.is_running()
+        finally:
+            self._kill(unrelated)
+
+    def test_stop_does_not_kill_reused_pid(self) -> None:
+        name = 'test_stop_does_not_kill_reused_pid'
+        process = self._simulate_reused_pid(name)
+        try:
+            self.project = Project.get(name, check=False)
+            assert self.project is not None
+            assert self.project.running
+            self.project.stop()
+            assert not self.project.running
+            assert process.is_running()
+        finally:
+            self._kill(process)
