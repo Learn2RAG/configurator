@@ -494,7 +494,7 @@ def get_all_sharepoint_document_ids(
 
 def load_from_sharepoint(client_id: str, client_secret: str, document_library_id: str, 
                          folder_path: Optional[str] = None, folder_id: Optional[str] = None, 
-                         object_ids: Optional[List[str]] = None, recursive: bool = False, 
+                         recursive: bool = False, 
                          auth_with_token: bool = True, load_extended_metadata: bool = True,
                          reset_token: bool = False, tenant_id: str = "common",
                          site_id: Optional[str] = None, loader_id: str = "N/A",

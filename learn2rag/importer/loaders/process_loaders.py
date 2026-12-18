@@ -157,7 +157,6 @@ def process_configuration_entries(
                 folder_path = entry.get("folder_path")
                 folder_id = entry.get("folder_id")
                 site_id = entry.get("site_id")
-                object_ids = entry.get("object_ids")
 
                 recursive = entry.get("recursive", False)
                 if isinstance(recursive, str):
@@ -182,7 +181,6 @@ def process_configuration_entries(
                     document_library_id=document_library_id,
                     folder_path=folder_path,
                     folder_id=folder_id,
-                    object_ids=object_ids,
                     recursive=recursive,
                     auth_with_token=auth_with_token,
                     reset_token=reset_token,

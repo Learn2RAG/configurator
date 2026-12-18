@@ -348,7 +348,6 @@ Loads documents from a SharePoint document library using App-Only authentication
 | `site_id` | no | SharePoint site ID (required for site-specific access) |
 | `folder_path` | no | Relative path within the library to restrict loading |
 | `folder_id` | no | Folder ID (alternative to `folder_path`) |
-| `object_ids` | no | List of specific file object IDs to load |
 | `recursive` | no | `"True"` to include subfolders (default `"False"`) |
 | `auth_with_token` | no | Use cached token instead of client credentials (default `"False"`) |
 | `reset_token` | no | Force re-authentication and discard cached token (default `"False"`) |

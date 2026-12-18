@@ -22,7 +22,7 @@ import platformdirs
 import requests
 
 
-from .utils import handle_multidict, remove_empty_items, split_to_list
+from .utils import handle_multidict, split_to_list
 
 
 def check_url(url: AnyHttpUrl) -> dict[str, Any]:
@@ -171,7 +171,6 @@ class SharepointSourceInput(DataSourceInput):
     folder_path: Annotated[str, StringConstraints(strip_whitespace=True)] = ''
     folder_id: Annotated[str, StringConstraints(strip_whitespace=True)] = ''
     site_id: Annotated[str, StringConstraints(strip_whitespace=True)] = ''
-    object_ids: Annotated[list[Annotated[str, StringConstraints(strip_whitespace=True)]], BeforeValidator(remove_empty_items)]
     recursive: bool = False
     auth_with_token: bool = False
     reset_token: bool = False

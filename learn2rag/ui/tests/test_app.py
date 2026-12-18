@@ -371,8 +371,6 @@ class TestSources:
             ('recursive', 'True'),
             ('auth_with_token', 'True'),
             ('reset_token', 'True'),
-            ('object_ids', 'object1'),
-            ('object_ids', 'object2'),
         ])
         client.post('/sources', data=data)
         files = list((Path(app.instance_path) / 'data' / 'sources').glob('*.yml'))
@@ -392,7 +390,6 @@ class TestSources:
             'recursive': True,
             'auth_with_token': True,
             'reset_token': True,
-            'object_ids': ['object1', 'object2'],
             'user_auth_type': 'none',
         }
 
@@ -406,8 +403,6 @@ class TestSources:
             ('client_secret', 'test_secret'),
             ('tenant_id', 'test_tenant'),
             ('document_library_id', 'test_library'),
-            ('object_ids', ''),
-            ('object_ids', ''),
         ])
         client.post('/sources', data=data)
         files = list((Path(app.instance_path) / 'data' / 'sources').glob('*.yml'))
@@ -427,7 +422,6 @@ class TestSources:
             'recursive': False,
             'auth_with_token': False,
             'reset_token': False,
-            'object_ids': [],
             'user_auth_type': 'none',
         }
 
@@ -444,8 +438,6 @@ class TestSources:
             ('recursive', 'True'),
             ('auth_with_token', 'True'),
             ('reset_token', 'True'),
-            ('object_ids', ' object1 '),
-            ('object_ids', ' object2 '),
         ])
         client.post('/sources', data=data)
         files = list((Path(app.instance_path) / 'data' / 'sources').glob('*.yml'))
@@ -465,7 +457,6 @@ class TestSources:
             'recursive': True,
             'auth_with_token': True,
             'reset_token': True,
-            'object_ids': ['object1', 'object2'],
             'user_auth_type': 'none',
         }
 
