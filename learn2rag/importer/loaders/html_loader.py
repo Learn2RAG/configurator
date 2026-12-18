@@ -120,10 +120,7 @@ def load_html_content(url: str, depth: int = 0, visited: Optional[Set[str]] = No
     # This ensures that get_documents_by_loader_id can safely deduplicate by source URL
     # without ambiguity caused by different hashes for chunks of the same page.
     page_hash = hashlib.sha256(response.text.encode('utf-8')).hexdigest()
-    if page_hash in _seen_hashes:
-        # Same page under another URL; its links were already followed too
-        logger.info(f"Skipping {url}: same content as an already loaded page")
-        return []
+    is_duplicate = page_hash in _seen_hashes
     _seen_hashes.add(page_hash)
 
     try:
@@ -144,7 +141,11 @@ def load_html_content(url: str, depth: int = 0, visited: Optional[Set[str]] = No
         # Merge all extracted elements into a single Document per URL so that
         # delta-import deduplication always works on a 1:1 source→document basis.
         valid_docs = [d for d in page_documents if isinstance(d, Document)]
-        if not valid_docs:
+        if is_duplicate:
+            # Import the content once, but still follow the links below: relative links
+            # and the remaining depth can differ between the two URLs
+            logger.info(f"Not importing {url} again: same content as an already loaded page")
+        elif not valid_docs:
             logger.warning(f"No valid documents extracted from {url}")
         else:
             if stop_loading:

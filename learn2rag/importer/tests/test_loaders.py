@@ -638,6 +638,40 @@ class HtmlLoaderCrawlRobustnessTestCase(unittest.TestCase):
         self.assertEqual(fetched.count("https://example.com/about"), 1)
         self.assertNotIn("https://example.com/about#team", fetched)
 
+    @patch("learn2rag.importer.loaders.html_loader.requests.get")
+    def test_identical_pages_with_relative_links_are_both_followed(self, mock_get: MagicMock) -> None:
+        # Same HTML, but 'p.html' resolves to a different page in each folder
+        index = '<html><body><p>Index</p><a href="p.html">Page</a></body></html>'
+        pages = {
+            "https://example.com/": '<html><body><p>Home</p><a href="/de/">DE</a><a href="/en/">EN</a></body></html>',
+            "https://example.com/de/": index,
+            "https://example.com/en/": index,
+            "https://example.com/de/p.html": "<html><body><p>Deutsch</p></body></html>",
+            "https://example.com/en/p.html": "<html><body><p>English</p></body></html>",
+        }
+        mock_get.side_effect = lambda url, **kwargs: _make_response(pages[url])
+        docs = load_html_content("https://example.com/", depth=-1, loader_id="test")
+
+        sources = {doc.metadata["source"] for doc in docs}
+        self.assertIn("https://example.com/de/p.html", sources)
+        self.assertIn("https://example.com/en/p.html", sources)
+
+    @patch("learn2rag.importer.loaders.html_loader.requests.get")
+    def test_duplicate_first_seen_at_depth_limit_is_still_followed(self, mock_get: MagicMock) -> None:
+        # The hub is reached at the depth limit via /x, then with depth left under its other URL
+        hub = '<html><body><p>Hub</p><a href="/deep">Deep</a></body></html>'
+        pages = {
+            "https://example.com/": '<html><body><p>Home</p><a href="/x">X</a><a href="/hub/">Hub</a></body></html>',
+            "https://example.com/x": '<html><body><p>X</p><a href="/hub/index.html">Hub</a></body></html>',
+            "https://example.com/hub/index.html": hub,
+            "https://example.com/hub/": hub,
+            "https://example.com/deep": "<html><body><p>Deep page</p></body></html>",
+        }
+        mock_get.side_effect = lambda url, **kwargs: _make_response(pages[url])
+        docs = load_html_content("https://example.com/", depth=2, loader_id="test")
+
+        self.assertIn("https://example.com/deep", {doc.metadata["source"] for doc in docs})
+
 
 # ---------------------------------------------------------------------------
 # Helper
