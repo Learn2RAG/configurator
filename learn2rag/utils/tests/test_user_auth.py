@@ -22,7 +22,9 @@ class IsLoggedInTestCase(unittest.TestCase):
         self.assertFalse(is_logged_in({'oid': 'u', 'expires_at': NOW}, NOW))
 
     def test_invalid_expiry_counts_as_not_logged_in(self) -> None:
-        self.assertFalse(is_logged_in({'oid': 'u', 'expires_at': 'soon'}, NOW))
+        with self.assertLogs('learn2rag.utils.user_auth', 'WARNING') as logs:
+            self.assertFalse(is_logged_in({'oid': 'u', 'expires_at': 'soon'}, NOW))
+        self.assertIn("'soon'", logs.output[0])
 
     def test_not_a_dict(self) -> None:
         self.assertFalse(is_logged_in('some-oid', NOW))

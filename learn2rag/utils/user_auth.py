@@ -1,6 +1,9 @@
 """Login state of a user at a data source, shared by the user UI and the authorization filters."""
 from typing import Any
+import logging
 import time
+
+logger = logging.getLogger(__name__)
 
 
 def is_logged_in(user_auth: Any, now: float | None = None) -> bool:
@@ -21,6 +24,7 @@ def is_logged_in(user_auth: Any, now: float | None = None) -> bool:
     try:
         return float(expires_at) > now
     except (TypeError, ValueError):
+        logger.warning('Ignoring login with invalid expires_at %r, treating it as not logged in', expires_at)
         return False
 
 
