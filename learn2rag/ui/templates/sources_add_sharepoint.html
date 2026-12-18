@@ -15,11 +15,15 @@
   </div>
   <div class="mb-3">
     <label for="path" class="form-label"><code>tenant_id</code></label>
-    <input class="form-control" name="tenant_id" value="common" required="required"/>
+    <input class="form-control" name="tenant_id" required="required"/>
   </div>
   <div class="mb-3">
     <label for="path" class="form-label"><code>document_library_id</code></label>
     <input class="form-control" name="document_library_id" required="required"/>
+  </div>
+  <div class="mb-3">
+    <label for="path" class="form-label"><code>site_id</code></label>
+    <input class="form-control" name="site_id" required="required"/>
   </div>
   <h5>Optional</h5>
   <div class="mb-3">
@@ -31,30 +35,10 @@
     <input class="form-control" name="folder_id"/>
   </div>
   <div class="mb-3">
-    <label for="path" class="form-label"><code>site_id</code></label>
-    <input class="form-control" name="site_id"/>
-  </div>
-  <div class="mb-3">
     <div class="form-check">
-      <input class="form-check-input" type="checkbox" value="True" id="recursive" name="recursive">
+      <input class="form-check-input" type="checkbox" value="True" id="recursive" name="recursive" checked>
       <label class="form-check-label" for="recursive">
         <code>recursive</code>
-      </label>
-    </div>
-  </div>
-  <div class="mb-3">
-    <div class="form-check">
-      <input class="form-check-input" type="checkbox" value="True" id="auth_with_token" name="auth_with_token">
-      <label class="form-check-label" for="auth_with_token">
-        <code>auth_with_token</code>
-      </label>
-    </div>
-  </div>
-  <div class="mb-3">
-    <div class="form-check">
-      <input class="form-check-input" type="checkbox" value="True" id="reset_token" name="reset_token">
-      <label class="form-check-label" for="reset_token">
-        <code>reset_token</code>
       </label>
     </div>
   </div>

@@ -50,6 +50,17 @@ class SharepointSourceFormTestCase(unittest.TestCase):
         self.assertNotIn('does not support access control', form.get_text())
         self.assertIn('/auth/oauth/callback', form.get_text())
 
+    def test_sharepoint_form_fields(self) -> None:
+        form = self._form('sharepoint')
+        tenant = form.find('input', attrs={'name': 'tenant_id'})
+        self.assertFalse(tenant.get('value'))
+        self.assertTrue(form.find('input', attrs={'name': 'site_id'}).has_attr('required'))
+        optional = form.find('h5', string='Optional')
+        self.assertIn('site_id', [code.get_text() for code in optional.find_all_previous('code')])
+        self.assertTrue(form.find('input', attrs={'name': 'recursive'}).has_attr('checked'))
+        for field in ('object_ids', 'auth_with_token', 'reset_token'):
+            self.assertIsNone(form.find('input', attrs={'name': field}), field)
+
     def test_drupal_form_keeps_oauth_fields(self) -> None:
         form = self._form('drupal')
         for field in ('oauth_client_id', 'oauth_client_secret', 'oauth_authorize_url', 'oauth_access_token_url'):
