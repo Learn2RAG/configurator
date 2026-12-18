@@ -16,9 +16,10 @@ logger = logging.getLogger(__name__)
 async def _iterate_pages(request_builder: Any, description: str) -> AsyncIterator[Any]:
     """Yield the items of all pages of a Graph collection, following ``odata_next_link``.
 
-    An error on the first page is raised. An error on a later page is logged as a warning and
+    An error on the first page is raised. An error on a later page is logged as an error and
     ends the iteration with the items read so far: the filter only knows grants, so missing
-    items can only hide documents, never show them.
+    items can only hide documents, never show them. The error log is the only hint that an answer
+    is worse than it could be, because the user cannot tell a partial result from a missing permission.
     """
     response = await request_builder.get()
     while response is not None:
@@ -30,8 +31,8 @@ async def _iterate_pages(request_builder: Any, description: str) -> AsyncIterato
         try:
             response = await request_builder.with_url(next_link).get()
         except Exception as e:
-            logger.warning('Could not read a further page of %s, continuing with the pages read so far: %s',
-                           description, e)
+            logger.error('Could not read a further page of %s, continuing with the pages read so far, '
+                         'so documents may be missing for the user: %s', description, e)
             return
 
 

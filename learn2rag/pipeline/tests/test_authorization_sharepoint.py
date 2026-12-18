@@ -231,7 +231,7 @@ class SharepointAuthorizationFilterTestCase(_FilterTestBase):
     async def test_error_on_second_group_page_keeps_first_page(self) -> None:
         self.set_groups([[_group(MEMBER_GROUP)], RuntimeError('throttled')], [[]])
         self.set_permissions('member', [[_group_permission(MEMBER_GROUP)]])
-        with self.assertLogs('learn2rag.pipeline.authorization_sharepoint', 'WARNING') as logs:
+        with self.assertLogs('learn2rag.pipeline.authorization_sharepoint', 'ERROR') as logs:
             result = await self.filter.filter_documents(_logged_in(), {'member': {}})
         self.assertEqual(result, {'member'})
         self.assertIn('further page', logs.output[0])
@@ -239,7 +239,7 @@ class SharepointAuthorizationFilterTestCase(_FilterTestBase):
     async def test_error_on_second_permission_page_keeps_first_page(self) -> None:
         self.set_permissions('first', [[_user_permission(USER)], RuntimeError('throttled')])
         self.set_permissions('second', [[_user_permission(OTHER_USER)], RuntimeError('throttled')])
-        with self.assertLogs('learn2rag.pipeline.authorization_sharepoint', 'WARNING') as logs:
+        with self.assertLogs('learn2rag.pipeline.authorization_sharepoint', 'ERROR') as logs:
             result = await self.filter.filter_documents(_logged_in(), {'first': {}, 'second': {}})
         # 'first' matches on page 1 and needs no further page, 'second' stays hidden
         self.assertEqual(result, {'first'})
