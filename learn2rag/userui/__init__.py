@@ -6,7 +6,7 @@ from pathlib import Path
 
 import uvicorn
 
-from .app import build_app
+from .app import SESSION_SECRET_ENV, build_app
 
 
 class ArgumentParser(argparse.ArgumentParser):
@@ -21,11 +21,15 @@ class ArgumentParser(argparse.ArgumentParser):
         self.add_argument('--basic-password', type=str, default='')
         self.add_argument('--brand-text', default=None)
         self.add_argument('--session-secret-file', type=Path, default=None,
-                          help='file with the session secret; created if missing, so logins survive restarts')
+                          help=f'file with the session secret, unless {SESSION_SECRET_ENV} is set; '
+                               'created if missing, so logins survive restarts')
 
 
 def load_session_secret(path: Path | None) -> str | None:
-    """Read the session secret from `path`, creating it with a random one on first use."""
+    """Return the session secret: ``USERUI_SESSION_SECRET`` if set, else read it from `path`, creating it with a
+    random one on first use."""
+    if configured := os.environ.get(SESSION_SECRET_ENV):
+        return configured
     if path is None:
         return None
     try:

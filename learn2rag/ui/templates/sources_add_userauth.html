@@ -6,6 +6,13 @@
       <option value="oauth">{{pgettext('form_auth_option', 'OAuth')}}</option>
     </select>
   </div>
+  {% if userauth_hint %}
+  <div class="alert alert-info">
+    {{ userauth_hint }}
+  </div>
+  {% endif %}
+  {# Data sources that log in with their own credentials (SharePoint) hide the oauth_* fields #}
+  {% if not userauth_without_oauth_fields %}
   <fieldset class="border p-3 mb-3">
     <legend>OAuth</legend>
     <div class="alert alert-info">
@@ -17,7 +24,10 @@
     </div>
     <div class="mb-3">
       <label for="path" class="form-label"><code>client_secret</code></label>
-      <input class="form-control" name="oauth_client_secret"/>
+      <input type="password" autocomplete="new-password" class="form-control" name="oauth_client_secret"/>
+      <div class="alert alert-warning">
+        {{gettext('This password would be saved in plain text in the configuration.')}}
+      </div>
     </div>
     <div class="mb-3">
       <label for="path" class="form-label"><code>authorize_url</code></label>
@@ -28,4 +38,5 @@
       <input class="form-control" name="oauth_access_token_url" data-update-attr="placeholder" data-update-attr-from="[name=base_url]" data-update-attr-suffix="/oauth/token">
     </div>
   </fieldset>
+  {% endif %}
 </fieldset>

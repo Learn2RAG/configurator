@@ -146,7 +146,7 @@ Outside `learn2rag/`:
 
 **Admin-level configuration (YAML, layered):**
 1. `learn2rag/ui/config.yml`: built-in defaults such as `SUGGESTED_MODELS`. Users do not edit it.
-2. `config.yml` in the working directory (next to the executable): user overrides, merged on top. Main keys: `UI` (`host`, `port`), `CHAT` (`host`, `username`, `password`, `forwarded-allow-ips`), `SIMPLE_AUTH`, `TLS`, `OLLAMA.port`, `PREFERRED_PORTS`, `logging.debug`, `flask.instance_path`.
+2. `config.yml` in the working directory (next to the executable): user overrides, merged on top. Main keys: `UI` (`host`, `port`), `CHAT` (`host`, `username`, `password`, `forwarded-allow-ips`, `session-secret`: key that signs the session cookie of the chat, passed as `USERUI_SESSION_SECRET`; without it a random key is created once in the file `session_secret` in the pipeline storage, and deleting that file logs out all users), `SIMPLE_AUTH`, `TLS`, `OLLAMA.port`, `PREFERRED_PORTS`, `logging.debug`, `flask.instance_path`.
 
 **Admin UI state:** the Flask instance directory, by default the platform data dir `Learn2RAG/instance` (e.g. `~/.local/share/Learn2RAG/instance`):
 - `data/{models,sources,pipelines}/*.yml`: everything the admin created.

@@ -3,13 +3,14 @@ import logging
 
 from fastapi import APIRouter, Request
 
+from ...utils.user_auth_types import UserAuth
 from . import oauth
 from .utils import AuthRouter
 
 logger = logging.getLogger(__name__)
 
 
-def build_router(import_config: Mapping[str, Any], login_handler: Callable[[Request, str, str], None], logout_handler: Callable[[Request, str], None]) -> AuthRouter:
+def build_router(import_config: Mapping[str, Any], login_handler: Callable[[Request, str, UserAuth], None], logout_handler: Callable[[Request, str], None]) -> AuthRouter:
     router = AuthRouter()
 
     '''

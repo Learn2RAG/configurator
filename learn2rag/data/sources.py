@@ -22,7 +22,7 @@ import platformdirs
 import requests
 
 
-from .utils import handle_multidict, remove_empty_items, split_to_list
+from .utils import handle_multidict, split_to_list
 
 
 def check_url(url: AnyHttpUrl) -> dict[str, Any]:
@@ -115,6 +115,10 @@ class WebSourceInput(DataSourceInput):
         return check_url(self.url)
 
 
+# Whether chat users log in so that they only get content they may access
+UserAuthType = Literal['none', 'oauth']
+
+
 class DrupalSourceInput(DataSourceInput):
     type: Literal[DataSourceType.Drupal]
     base_url: AnyHttpUrl
@@ -128,6 +132,7 @@ class DrupalSourceInput(DataSourceInput):
     oauth_client_secret: Annotated[str, StringConstraints(strip_whitespace=True)] = ''
     oauth_authorize_url: AnyHttpUrl | Literal[''] = ''
     oauth_access_token_url: AnyHttpUrl | Literal[''] = ''
+    user_auth_type: UserAuthType = 'none'
 
     @model_validator(mode='after')
     def set_label(self) -> Self:
@@ -163,10 +168,13 @@ class SharepointSourceInput(DataSourceInput):
     client_secret: Annotated[str, StringConstraints(strip_whitespace=True)] = ''
     tenant_id: Annotated[str, StringConstraints(strip_whitespace=True)] = ''
     document_library_id: Annotated[str, StringConstraints(strip_whitespace=True)] = ''
-    object_ids: Annotated[list[Annotated[str, StringConstraints(strip_whitespace=True)]], BeforeValidator(remove_empty_items)]
+    folder_path: Annotated[str, StringConstraints(strip_whitespace=True)] = ''
+    folder_id: Annotated[str, StringConstraints(strip_whitespace=True)] = ''
+    site_id: Annotated[str, StringConstraints(strip_whitespace=True)] = ''
     recursive: bool = False
     auth_with_token: bool = False
     reset_token: bool = False
+    user_auth_type: UserAuthType = 'none'
 
 
 class JiraSourceInput(DataSourceInput):
