@@ -96,12 +96,17 @@ def discover_applications(import_config: Mapping[str, Any]) -> Generator[
         if loader_config.get('user_auth_type', 'none') != 'oauth':
             continue
         session_entry: SessionEntryFactory
-        if loader_config.get('loader_type') == 'SharepointLoader':
+        loader_type = loader_config.get('loader_type')
+        if loader_type == 'SharepointLoader':
             discovered = _discover_sharepoint(loader_config)
             session_entry = _microsoft_session_entry
-        else:
+        elif loader_type == 'DrupalLoader':
             discovered = _discover_drupal(loader_config)
             session_entry = _drupal_session_entry
+        else:
+            logger.error('Data source %s has the loader type %r, which does not support the OAuth login',
+                         loader_config.get('loader_id'), loader_type)
+            continue
         if discovered is not None:
             app, oauth_kwargs = discovered
             yield loader_config['loader_id'], app, oauth_kwargs, session_entry

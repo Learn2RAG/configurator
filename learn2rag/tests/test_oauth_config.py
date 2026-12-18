@@ -6,6 +6,7 @@ from ..userui.auth.oauth import discover_applications
 def _discover(**loader: Any) -> dict[str, Any]:
     config = {'loaders': [{
         'loader_id': 'drupal',
+        'loader_type': 'DrupalLoader',
         'user_auth_type': 'oauth',
         'oauth_client_id': 'test_client',
         'oauth_client_secret': 'test_secret',
@@ -68,6 +69,12 @@ def test_sharepoint_uses_microsoft_defaults_and_credentials_of_the_data_source()
 
 def test_sharepoint_without_credentials_is_skipped() -> None:
     assert list(discover_applications({'loaders': [{**SHAREPOINT, 'tenant_id': ''}]})) == []
+
+
+def test_unknown_loader_type_is_logged_and_skipped(caplog: Any) -> None:
+    with caplog.at_level('ERROR', logger='learn2rag.userui.auth.oauth'):
+        assert list(discover_applications({'loaders': [{**SHAREPOINT, 'loader_type': 'SharepointLoadr'}]})) == []
+    assert 'SharepointLoadr' in caplog.text
 
 
 def test_sharepoint_without_oauth_has_no_login() -> None:
