@@ -61,6 +61,13 @@ class SharepointSourceFormTestCase(unittest.TestCase):
         for field in ('object_ids', 'auth_with_token', 'reset_token'):
             self.assertIsNone(form.find('input', attrs={'name': field}), field)
 
+    def test_secret_fields_are_masked(self) -> None:
+        for source_type, field in (('sharepoint', 'client_secret'), ('drupal', 'oauth_client_secret')):
+            secret = self._form(source_type).find('input', attrs={'name': field})
+            self.assertEqual(secret.get('type'), 'password', field)
+            self.assertEqual(secret.get('autocomplete'), 'new-password', field)
+            self.assertIn('saved in plain text', secret.find_parent('div', class_='mb-3').get_text(), field)
+
     def test_drupal_form_keeps_oauth_fields(self) -> None:
         form = self._form('drupal')
         for field in ('oauth_client_id', 'oauth_client_secret', 'oauth_authorize_url', 'oauth_access_token_url'):

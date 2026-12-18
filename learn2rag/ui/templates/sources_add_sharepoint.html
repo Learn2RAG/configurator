@@ -11,7 +11,10 @@
   </div>
   <div class="mb-3">
     <label for="path" class="form-label"><code>client_secret</code></label>
-    <input class="form-control" name="client_secret" required="required"/>
+    <input type="password" autocomplete="new-password" class="form-control" name="client_secret" required="required"/>
+    <div class="alert alert-warning">
+      {{gettext('This password would be saved in plain text in the configuration.')}}
+    </div>
   </div>
   <div class="mb-3">
     <label for="path" class="form-label"><code>tenant_id</code></label>
