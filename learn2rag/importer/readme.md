@@ -317,9 +317,18 @@ Duplicate URLs are automatically skipped via a `visited` set, so there are no in
 Loads documents from a SharePoint document library using App-Only authentication (client credentials).
 
 **Prerequisites:**
-1. Register an Azure AD app with `Sites.Read.All` permission (application permission, not delegated).
-2. Grant admin consent for the permission.
-3. Note down the `client_id`, `client_secret`, `tenant_id`, and `document_library_id`.
+1. Register an app in Microsoft Entra (*App registrations* → *New registration*, single tenant).
+   Note down *Application (client) ID* (`client_id`) and *Directory (tenant) ID* (`tenant_id`).
+2. *Certificates & secrets* → *New client secret*: copy its *Value* (`client_secret`). The secret
+   expires (at most after 24 months); after that import, access control and login fail.
+3. *API permissions* → *Microsoft Graph* → *Application permissions* → `Sites.Read.All`; with access
+   control (see below) also `Files.Read.All` and `Directory.Read.All`. Grant admin consent.
+4. Look up `site_id` and `document_library_id`, e.g. in the
+   [Graph Explorer](https://developer.microsoft.com/graph/graph-explorer):
+   - `GET https://graph.microsoft.com/v1.0/sites/<tenant>.sharepoint.com:/sites/<site-name>` →
+     `id` is the `site_id` (form `<host>,<GUID>,<GUID>`, enter it completely).
+   - `GET https://graph.microsoft.com/v1.0/sites/<site_id>/drives` → `id` of the library (usually
+     starting with `b!`) is the `document_library_id`.
 
 **Configuration:**
 
@@ -345,7 +354,7 @@ Loads documents from a SharePoint document library using App-Only authentication
 | `client_secret` | yes | Azure AD application client secret |
 | `tenant_id` | yes | Azure AD tenant ID |
 | `document_library_id` | yes | SharePoint document library ID |
-| `site_id` | no | SharePoint site ID (required for site-specific access) |
+| `site_id` | no | SharePoint site ID (required with `user_auth_type: "oauth"` and in the admin UI); without it the root site is used |
 | `folder_path` | no | Relative path within the library to restrict loading |
 | `folder_id` | no | Folder ID (alternative to `folder_path`) |
 | `recursive` | no | `"True"` to include subfolders (default `"False"`) |
