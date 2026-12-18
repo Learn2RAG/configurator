@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 from ..app import add_session_middleware
 from ..auth.oauth import build_router
+from ...utils.user_auth_types import UserAuth
 from ..constants import SESSION_USER_AUTHS
 
 SHAREPOINT = {
@@ -24,7 +25,7 @@ def _client() -> TestClient:
     app = FastAPI()
     add_session_middleware(app, 'test-key')
 
-    def login_handler(request: Request, name: str, entry: dict[str, Any]) -> None:
+    def login_handler(request: Request, name: str, entry: UserAuth) -> None:
         request.session[SESSION_USER_AUTHS] = {name: entry}
 
     app.include_router(build_router({'loaders': [SHAREPOINT]}, login_handler, lambda request, name: None),

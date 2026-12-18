@@ -6,12 +6,13 @@ from authlib.integrations.starlette_client import OAuth
 from fastapi import HTTPException, Request, status
 from fastapi.responses import RedirectResponse
 
+from ...utils.user_auth_types import MicrosoftUserAuth, UserAuth
 from .utils import AuthImplRouter
 
 logger = logging.getLogger(__name__)
 
 
-SessionEntryFactory = Callable[[Mapping[str, Any]], dict[str, Any]]
+SessionEntryFactory = Callable[[Mapping[str, Any]], UserAuth]
 
 MICROSOFT_LOGIN_URL = 'https://login.microsoftonline.com'
 
@@ -20,7 +21,7 @@ def _drupal_session_entry(token: Mapping[str, Any]) -> dict[str, Any]:
     return {'token': token}
 
 
-def _microsoft_session_entry(token: Mapping[str, Any]) -> dict[str, Any]:
+def _microsoft_session_entry(token: Mapping[str, Any]) -> MicrosoftUserAuth:
     """Keep only the Object ID and the expiry of the validated ID token.
 
     The Microsoft tokens together exceed the 4 KB cookie limit, and the authorization filter
@@ -115,7 +116,7 @@ class OAuthRouter(AuthImplRouter):
         return self.applications
 
 
-def build_router(import_config: Mapping[str, Any], login_handler: Callable[[Request, str, dict[str, Any]], None], logout_handler: Callable[[Request, str], None]) -> AuthImplRouter:
+def build_router(import_config: Mapping[str, Any], login_handler: Callable[[Request, str, UserAuth], None], logout_handler: Callable[[Request, str], None]) -> AuthImplRouter:
     router = OAuthRouter()
 
     oauth = OAuth()

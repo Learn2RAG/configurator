@@ -19,6 +19,7 @@ from ..pipeline import api
 from ..pipeline.config import importer_config
 from ..utils.starlette import BasicAuthMiddleware, PrefixRewriteMiddleware
 from ..utils.user_auth import is_logged_in, seconds_until_expiry
+from ..utils.user_auth_types import UserAuth
 
 # Answers without login, so the pipeline's healthcheck works when basic auth is on
 HEALTH_PATH = '/health'
@@ -65,7 +66,7 @@ def build_app(
     auth_prefix = '/auth'
     # Always reassign the top-level key: Starlette only re-sends the session cookie
     # when a top-level key changes, so mutating the nested dict would be lost.
-    def login_handler(request: Request, name: str, entry: dict[str, Any]) -> None:
+    def login_handler(request: Request, name: str, entry: UserAuth) -> None:
         user_auths = dict(request.session.get(SESSION_USER_AUTHS, {}))
         user_auths[name] = entry
         request.session[SESSION_USER_AUTHS] = user_auths

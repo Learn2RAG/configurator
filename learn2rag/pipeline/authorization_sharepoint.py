@@ -230,7 +230,7 @@ class SharepointAuthorizationFilter(AuthorizationFilter):
         Filter document IDs based on SharePoint permissions.
 
         Args:
-            user_auth: the ``user_auths`` session entry of this data source, ``{'oid': ..., 'expires_at': ...}``
+            user_auth: the ``user_auths`` session entry of this data source, a `MicrosoftUserAuth`
             documents: documents by their SharePoint item ID
 
         Returns:
