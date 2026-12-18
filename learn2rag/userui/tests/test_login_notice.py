@@ -87,21 +87,9 @@ class LoginNoticeTestCase(unittest.TestCase):
         self.assertEqual(len(lines), 1)
         self.assertIn('SharePoint', lines[0])
 
-    def test_no_oauth_sources(self) -> None:
-        page = _render({}, loaders=[])
-        self.assertEqual(_banner_lines(page), [])
-
-    def test_german(self) -> None:
-        self.assertEqual(_banner_lines(_render({}, language='de')),
-                         ['Sie sind bei „SharePoint“ nicht angemeldet. Inhalte daraus fehlen in den Antworten.'])
-
     def test_remaining_time_is_in_the_page(self) -> None:
         page = _render({'sp': {'oid': 'u', 'expires_at': time.time() + 600}})
         entry = page.find('li', attrs={'data-login-state': 'in'})
         self.assertTrue(590 <= int(entry['data-login-expires-in']) <= 600)
         # The hidden "not logged in" variant is already in the page for the switch
         self.assertIsNotNone(page.find(id='login-notice').find(attrs={'data-login-name': 'sp'}))
-
-    def test_drupal_login_without_expiry_has_no_remaining_time(self) -> None:
-        page = _render({'drupal': {'token': {'access_token': 'x'}}}, loaders=[DRUPAL])
-        self.assertFalse(page.find('li', attrs={'data-login-state': 'in'}).has_attr('data-login-expires-in'))

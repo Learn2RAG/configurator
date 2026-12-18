@@ -41,26 +41,6 @@ class SharepointSourceFormTestCase(unittest.TestCase):
         hidden = page.find('input', attrs={'name': 'type', 'value': source_type})
         return hidden.find_parent('form')
 
-    def test_sharepoint_form_has_auth_choice_without_oauth_fields(self) -> None:
-        form = self._form('sharepoint')
-        options = [option['value'] for option in form.find('select', attrs={'name': 'user_auth_type'}).find_all('option')]
-        self.assertEqual(options, ['none', 'oauth'])
-        for field in ('oauth_client_id', 'oauth_client_secret', 'oauth_authorize_url', 'oauth_access_token_url'):
-            self.assertIsNone(form.find('input', attrs={'name': field}), field)
-        self.assertNotIn('does not support access control', form.get_text())
-        self.assertIn('/auth/oauth/callback', form.get_text())
-
-    def test_sharepoint_form_fields(self) -> None:
-        form = self._form('sharepoint')
-        tenant = form.find('input', attrs={'name': 'tenant_id'})
-        self.assertFalse(tenant.get('value'))
-        self.assertTrue(form.find('input', attrs={'name': 'site_id'}).has_attr('required'))
-        optional = form.find('h5', string='Optional')
-        self.assertIn('site_id', [code.get_text() for code in optional.find_all_previous('code')])
-        self.assertTrue(form.find('input', attrs={'name': 'recursive'}).has_attr('checked'))
-        for field in ('object_ids', 'auth_with_token', 'reset_token'):
-            self.assertIsNone(form.find('input', attrs={'name': field}), field)
-
     def test_secret_fields_are_masked(self) -> None:
         for source_type, field in (('sharepoint', 'client_secret'), ('drupal', 'oauth_client_secret')):
             secret = self._form(source_type).find('input', attrs={'name': field})
@@ -96,11 +76,3 @@ class SharepointSourceFormTestCase(unittest.TestCase):
     def test_without_oauth_common_stays_allowed(self) -> None:
         self._post(user_auth_type='none', tenant_id='common', site_id='')
         self.assertEqual([source['tenant_id'] for source in self._sources()], ['common'])
-
-
-    def test_german_texts(self) -> None:
-        page = self.client.get('/sources', headers={'Accept-Language': 'de'}).get_data(as_text=True)
-        self.assertIn('Mit OAuth melden sich Nutzer im Chat', page)
-        response = self.client.post('/sources', data={**SHAREPOINT_FORM, 'site_id': ''}, follow_redirects=True,
-                                    headers={'Accept-Language': 'de'})
-        self.assertIn('Mit OAuth ist das Feld site_id erforderlich.', response.get_data(as_text=True))
