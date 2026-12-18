@@ -154,16 +154,15 @@ class SharepointAuthorizationFilter(AuthorizationFilter):
     def _granted_identities(permission: Permission) -> Iterable[SharePointIdentitySet]:
         """Return the identities a permission grants access to.
 
-        Sharing links only count if they are limited to specific people (``scope == 'users'``).
-        Links for the whole organization or for anyone mean "whoever has the link", so they grant nothing here.
+        A direct grant (``granted_to_v2``) always counts. Sharing links only count if they are limited to
+        specific people (``scope == 'users'``). Links for the whole organization or for anyone mean
+        "whoever has the link", so they grant nothing here.
         """
         identities: List[SharePointIdentitySet] = []
-        if permission.link is not None:
-            if permission.link.scope != 'users':
-                return identities
-            identities += permission.granted_to_identities_v2 or []
         if permission.granted_to_v2 is not None:
             identities.append(permission.granted_to_v2)
+        if permission.link is not None and permission.link.scope == 'users':
+            identities += permission.granted_to_identities_v2 or []
         return identities
 
     @staticmethod

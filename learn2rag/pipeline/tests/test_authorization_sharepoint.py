@@ -200,6 +200,12 @@ class SharepointAuthorizationFilterTestCase(_FilterTestBase):
         result = await self.filter.filter_documents(_logged_in(), {'organization': {}, 'anonymous': {}})
         self.assertEqual(result, set())
 
+    async def test_direct_grant_on_a_wide_link_still_counts(self) -> None:
+        wide_link = _link_permission('organization', OTHER_USER)
+        wide_link.granted_to_v2 = SharePointIdentitySet(user=Identity(id=USER))
+        self.set_permissions('a', [[wide_link]])
+        self.assertEqual(await self.filter.filter_documents(_logged_in(), {'a': {}}), {'a'})
+
     async def test_graph_error_on_groups(self) -> None:
         self.set_groups([RuntimeError('Graph down')], [[]])
         self.set_permissions('a', [[_user_permission(USER)]])
