@@ -32,12 +32,11 @@ logger = logging.getLogger(__name__)
 def session_secret_key(configured: str | None = None) -> str:
     """Return the key that signs the session cookie.
 
-    It comes from ``configured`` or the environment variable ``USERUI_SESSION_SECRET``. Without one, a random
-    key is generated, so users have to log in again after a restart.
+    It is ``configured`` (see ``load_session_secret``, which also reads ``USERUI_SESSION_SECRET``). Without one, a
+    random key is generated, so users have to log in again after a restart.
     """
-    key = configured or os.environ.get(SESSION_SECRET_ENV)
-    if key:
-        return key
+    if configured:
+        return configured
     logger.warning('No session secret configured (%s), using a random key: logins do not survive a restart',
                    SESSION_SECRET_ENV)
     return secrets.token_urlsafe(32)

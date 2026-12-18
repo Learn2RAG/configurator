@@ -2,13 +2,12 @@ import base64
 import json
 import unittest
 from typing import Any
-from unittest.mock import patch
 
 import itsdangerous
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
-from ..app import SESSION_SECRET_ENV, add_session_middleware, session_secret_key
+from ..app import add_session_middleware, session_secret_key
 from ..constants import SESSION_USER_AUTHS
 
 
@@ -40,16 +39,13 @@ class SessionSecretTestCase(unittest.TestCase):
         client.cookies.set('session', _session_cookie({SESSION_USER_AUTHS: {'sp': {'oid': 'other'}}}, 'FIXME'))
         self.assertEqual(client.get('/session-test').json(), {})
 
-    def test_key_from_environment(self) -> None:
-        with patch.dict('os.environ', {SESSION_SECRET_ENV: 'from-env'}):
-            self.assertEqual(session_secret_key(), 'from-env')
-            self.assertEqual(session_secret_key('configured'), 'configured')
+    def test_configured_key_is_used(self) -> None:
+        self.assertEqual(session_secret_key('configured'), 'configured')
 
     def test_random_key_without_configuration(self) -> None:
-        with patch.dict('os.environ', {SESSION_SECRET_ENV: ''}):
-            with self.assertLogs('learn2rag.userui.app', 'WARNING'):
-                first = session_secret_key()
-            with self.assertLogs('learn2rag.userui.app', 'WARNING'):
-                second = session_secret_key()
+        with self.assertLogs('learn2rag.userui.app', 'WARNING'):
+            first = session_secret_key()
+        with self.assertLogs('learn2rag.userui.app', 'WARNING'):
+            second = session_secret_key()
         self.assertNotEqual(first, second)
         self.assertGreaterEqual(len(first), 32)
