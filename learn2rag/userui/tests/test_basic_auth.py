@@ -4,10 +4,11 @@ import stat
 from pathlib import Path
 
 import pytest
+from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
 from learn2rag.userui import load_session_secret
-from learn2rag.userui.app import HEALTH_PATH, build_app
+from learn2rag.userui.app import HEALTH_PATH, SESSION_SECRET_ENV, add_session_middleware, build_app
 from learn2rag.utils.starlette import basic_auth_matches
 
 USERNAME = 'chat'
@@ -87,7 +88,8 @@ def test_basic_auth_matches(header: str | None, expected: bool) -> None:
     assert basic_auth_matches(header, USERNAME, PASSWORD) is expected
 
 
-def test_session_secret_is_created_once(tmp_path: Path) -> None:
+def test_session_secret_is_created_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(SESSION_SECRET_ENV, raising=False)
     path = tmp_path / 'session_secret'
     secret = load_session_secret(path)
     assert secret and len(secret) >= 32
@@ -96,5 +98,48 @@ def test_session_secret_is_created_once(tmp_path: Path) -> None:
         assert stat.S_IMODE(path.stat().st_mode) == 0o600, 'only readable by its owner'
 
 
-def test_session_secret_without_file() -> None:
+def test_session_secret_without_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(SESSION_SECRET_ENV, raising=False)
     assert load_session_secret(None) is None
+
+
+def test_session_secret_from_env_wins_over_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / 'session_secret'
+    path.write_text('from-file')
+    monkeypatch.setenv(SESSION_SECRET_ENV, 'from-env')
+    assert load_session_secret(path) == 'from-env'
+
+
+def test_session_secret_from_env_creates_no_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / 'session_secret'
+    monkeypatch.setenv(SESSION_SECRET_ENV, 'from-env')
+    assert load_session_secret(path) == 'from-env'
+    assert not path.exists()
+
+
+def test_login_survives_restart(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A cookie signed before a restart is still accepted afterwards, with the variable and with the file."""
+    def start() -> TestClient:
+        app = FastAPI()
+        add_session_middleware(app, load_session_secret(tmp_path / 'session_secret'))
+
+        @app.get('/write')
+        def write(request: Request) -> None:
+            request.session['user'] = 'alice'
+
+        @app.get('/read')
+        def read(request: Request) -> str | None:
+            return request.session.get('user')
+
+        return TestClient(app)
+
+    for env in ('from-env', None):
+        if env:
+            monkeypatch.setenv(SESSION_SECRET_ENV, env)
+        else:
+            monkeypatch.delenv(SESSION_SECRET_ENV, raising=False)
+        before = start()
+        before.get('/write')
+        after = start()
+        after.cookies = before.cookies
+        assert after.get('/read').json() == 'alice'
