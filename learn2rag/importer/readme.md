@@ -388,8 +388,12 @@ chat sent. Enter exactly this value in Entra. The same value is the `redirect_ur
 address of the Microsoft login page.
 
 Limitations: SharePoint groups (`siteGroup`, e.g. the visitors group), "People in your organization"
-and "Anyone" links do not grant access in the chat. A login is valid for about one hour; afterwards the
-chat shows "Not logged in" and the user logs in again.
+and "Anyone" links do not grant access in the chat. The exception is the members group of a
+group-connected team site: it counts as the M365 group of the site, recognized by its ID and name. The
+chat does not check that the M365 group is still a member of it. If an admin removes the M365 group
+from the members group, its members lose access in SharePoint but still see the documents in the
+chat. A login is valid for about one hour; afterwards the chat shows "Not logged in" and the user
+logs in again.
 
 **Example output entry:**
 
