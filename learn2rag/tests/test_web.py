@@ -12,7 +12,7 @@ BASE_URL = 'http://localhost:7339'
 INDEX_TEXT = 'The ferry to Bandarabas leaves the harbour of Dubai every Tuesday at dawn.'
 PAGE2_TEXT = 'Its lamp is tended by the keeper Marta Lindqvist'
 PAGE3_TEXT = 'the keeper grows blue potatoes and sea kale'
-OUTSIDE_URL = 'http://localhost:9/outside.html'
+OUTSIDE_URL = 'http://outside.invalid/outside.html'
 
 
 @pytest.fixture(scope='module')
