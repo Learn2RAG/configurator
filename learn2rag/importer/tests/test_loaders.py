@@ -486,6 +486,18 @@ class IsSameSiteTestCase(unittest.TestCase):
     def test_different_port_is_another_site(self) -> None:
         self.assertFalse(_is_same_site("http://localhost:9/page", "http://localhost:7339/index.html"))
 
+    def test_dotted_folder_is_not_a_page(self) -> None:
+        # '/docs/v1.2' is a folder, so the crawl stays in it instead of covering all of '/docs/'
+        self.assertTrue(_is_same_site("https://example.com/docs/v1.2/page", "https://example.com/docs/v1.2"))
+        self.assertTrue(_is_same_site("https://example.com/docs/v1.2", "https://example.com/docs/v1.2"))
+        self.assertFalse(_is_same_site("https://example.com/docs/other", "https://example.com/docs/v1.2"))
+        self.assertFalse(_is_same_site("https://example.com/docs/v1.3/page", "https://example.com/docs/v1.2"))
+
+    def test_page_extensions_mean_their_folder(self) -> None:
+        self.assertTrue(_is_same_site("https://example.com/docs/b", "https://example.com/docs/index.php"))
+        self.assertTrue(_is_same_site("https://example.com/docs/b", "https://example.com/docs/Index.HTM"))
+        self.assertFalse(_is_same_site("https://example.com/blog/b", "https://example.com/docs/index.aspx"))
+
 
 def _make_response(text: str, status_code: int = 200) -> MagicMock:
     """Helper: creates a fake requests.Response."""

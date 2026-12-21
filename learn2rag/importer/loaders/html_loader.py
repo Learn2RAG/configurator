@@ -37,16 +37,21 @@ logger = logging.getLogger("Learn2RAGImporter")
 statusLogger = logging.getLogger('status')
 
 
+# Extensions that mark the last path segment as a page rather than a folder
+_PAGE_EXTENSIONS = ('.html', '.htm', '.xhtml', '.shtml', '.php', '.asp', '.aspx', '.jsp')
+
+
 def _site_root(path: str) -> str:
     """The folder a crawl is limited to, always ending in '/'.
 
     '/docs/' and '/docs' both mean the folder '/docs/'; a start page such as
-    '/docs/index.html' means the folder it is in.
+    '/docs/index.html' means the folder it is in. Other dotted names such as
+    '/docs/v1.2' are folders.
     """
     if path.endswith('/'):
         return path
     last_segment = path.rsplit('/', 1)[-1]
-    if '.' in last_segment:
+    if last_segment.lower().endswith(_PAGE_EXTENSIONS):
         return path[:-len(last_segment)]
     return path + '/'
 
