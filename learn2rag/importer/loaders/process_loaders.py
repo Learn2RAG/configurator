@@ -14,7 +14,7 @@ Last Modified: August 31, 2026
 import hashlib
 import logging
 import os
-from typing import Dict, List, Any, TYPE_CHECKING, Optional
+from typing import Dict, List, Any, TYPE_CHECKING, Optional, Set
 if TYPE_CHECKING:
     from learn2rag.importer.utils.import_state import ImportState
     from learn2rag.importer.utils.progress import ImportProgress
@@ -695,14 +695,26 @@ def process_delta_imports(
                 if not url:
                     logger.error(f"HTMLLoader '{loader_id}': missing 'url'")
                     continue
-                all_docs = load_html_content(url, depth=depth, loader_id=loader_id, progress=progress)
+                unreachable: Set[str] = set()
+                all_docs = load_html_content(url, depth=depth, loader_id=loader_id, progress=progress, unreachable=unreachable)
                 loaded_document_count = len(all_docs)
                 if is_initial:
                     if progress is not None:
                         progress.start_indexing(len(all_docs))
                     index(all_docs, user_config, opt_config, progress=progress)
                 else:
-                    _delta_by_source(all_docs, existing_map, loader_id, user_config, opt_config, progress=progress)
+                    # An indexed page that is only temporarily unreachable is missing from
+                    # this crawl, and so are the pages linked from it: delete nothing this
+                    # time. Removed pages are deleted by the next complete crawl.
+                    missed = unreachable & existing_map.keys()
+                    if missed:
+                        logger.warning(
+                            "HTMLLoader '%s': %s indexed pages temporarily unreachable (e.g. %s); "
+                            "keeping pages missing from this crawl",
+                            loader_id, len(missed), sorted(missed)[0],
+                        )
+                    _delta_by_source(all_docs, existing_map, loader_id, user_config, opt_config,
+                                     progress=progress, allow_delete=not missed)
 
             elif loader_type == "CSVLoader":
                 path = entry.get("path")
@@ -746,6 +758,7 @@ def _delta_by_source(
     user_config: Dict[str, Any],
     opt_config: Dict[str, Any],
     progress: Optional["ImportProgress"] = None,
+    allow_delete: bool = True,
 ) -> None:
     """
     Hash-based delta import for normal loaders (DirectoryLoader, HTMLLoader, CSVLoader).
@@ -766,6 +779,8 @@ def _delta_by_source(
         user_config (Dict[str, Any]): User configuration dict (must contain
                                       ``collection_name``).
         opt_config (Dict[str, Any]): Optimisation configuration dict.
+        allow_delete (bool): False when the load may be incomplete: sources missing
+                             from it are then kept instead of deleted.
     """
     # Group freshly loaded documents by source (1 source = 1 Document after loader merging)
     new_docs_by_source: Dict[str, List[Document]] = {}
@@ -782,7 +797,7 @@ def _delta_by_source(
     }
 
     # Bulk-delete sources that are no longer present in the fresh load
-    deleted_sources: List[str] = [s for s in existing_map if s not in new_docs_by_source]
+    deleted_sources: List[str] = [s for s in existing_map if s not in new_docs_by_source] if allow_delete else []
     if deleted_sources:
         delete_documents(loader_id, deleted_sources, user_config, opt_config)
 

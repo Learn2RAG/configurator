@@ -499,6 +499,30 @@ class IsSameSiteTestCase(unittest.TestCase):
         self.assertFalse(_is_same_site("https://example.com/blog/b", "https://example.com/docs/index.aspx"))
 
 
+def _failing_site_get(failures: Dict[str, Any]) -> Any:
+    """A fake requests.get for a site whose home page links to '/ok' and to each path in failures.
+
+    A failure is 'timeout' or an HTTP status code.
+    """
+    links = "".join(f'<a href="{path}">{path}</a>' for path in ["/ok", *failures])
+    pages = {
+        "https://example.com/": f"<html><body><p>Home</p>{links}</body></html>",
+        "https://example.com/ok": "<html><body><p>OK page</p></body></html>",
+    }
+
+    def fake_get(url: str, **kwargs: Any) -> MagicMock:
+        failure = failures.get(url.removeprefix("https://example.com"))
+        if failure == "timeout":
+            raise requests.exceptions.ReadTimeout("read timed out")
+        if failure is not None:
+            response = _make_response("Error", status_code=failure)
+            response.raise_for_status.side_effect = requests.exceptions.HTTPError(f"{failure} Error", response=response)
+            return response
+        return _make_response(pages[url])
+
+    return fake_get
+
+
 def _make_response(text: str, status_code: int = 200) -> MagicMock:
     """Helper: creates a fake requests.Response."""
     resp = MagicMock()
@@ -684,6 +708,16 @@ class HtmlLoaderCrawlRobustnessTestCase(unittest.TestCase):
 
         self.assertIn("https://example.com/deep", {doc.metadata["source"] for doc in docs})
 
+    @patch("learn2rag.importer.loaders.html_loader.requests.get")
+    def test_temporary_failures_are_reported_as_unreachable(self, mock_get: MagicMock) -> None:
+        mock_get.side_effect = _failing_site_get({"/slow": "timeout", "/error": 500, "/busy": 429, "/gone": 404})
+        unreachable: Set[str] = set()
+        docs = load_html_content("https://example.com/", depth=-1, loader_id="test", unreachable=unreachable)
+
+        self.assertEqual(unreachable, {"https://example.com/slow", "https://example.com/error", "https://example.com/busy"})
+        self.assertIn("https://example.com/ok", {doc.metadata["source"] for doc in docs})
+        self.assertTrue(all(call.kwargs.get("timeout") for call in mock_get.call_args_list), "every request has a timeout")
+
 
 # ---------------------------------------------------------------------------
 # Helper
@@ -828,6 +862,59 @@ class DeltaBySourceTestCase(unittest.TestCase):
         deleted = self.mock_delete.call_args[0][1]
         self.assertCountEqual(deleted, ["a.txt", "b.txt"])
         self.mock_update.assert_not_called()
+
+    # -- incomplete load ---------------------------------------------------
+
+    def test_incomplete_load_keeps_missing_sources(self) -> None:
+        """With allow_delete=False, missing sources are kept but changes still applied."""
+        existing_map = {"changed.txt": "hash_c_old", "missing.txt": "hash_m"}
+        all_docs = [_doc("changed.txt", "hash_c_new")]
+
+        self._delta_by_source(all_docs, existing_map, "loader1", _USER_CONFIG, _OPT_CONFIG, allow_delete=False)
+
+        self.mock_delete.assert_not_called()
+        updated_sources = {d.metadata["source"] for d in self.mock_update.call_args[0][1]}
+        self.assertEqual(updated_sources, {"changed.txt"})
+
+
+class HtmlDeltaUnreachablePagesTestCase(unittest.TestCase):
+    """A delta crawl that misses an indexed page only temporarily must not delete anything."""
+
+    def _run_delta(self, failures: Dict[str, Any], indexed: List[str]) -> MagicMock:
+        from ..loaders.process_loaders import process_delta_imports
+
+        with patch("learn2rag.importer.loaders.html_loader.requests.get", side_effect=_failing_site_get(failures)), \
+                patch("learn2rag.importer.loaders.process_loaders.get_documents",
+                      return_value={f"https://example.com{path}": "old_hash" for path in indexed}), \
+                patch("learn2rag.importer.loaders.process_loaders.update_documents"), \
+                patch("learn2rag.importer.loaders.process_loaders.index"), \
+                patch("learn2rag.importer.loaders.process_loaders.delete_documents") as mock_delete:
+            process_delta_imports(
+                config_entries=[{"loader_type": "HTMLLoader", "loader_id": "web", "url": "https://example.com/", "depth": -1}],
+                user_config=_USER_CONFIG,
+                opt_config=_OPT_CONFIG,
+                import_state=MagicMock(),
+                progress=None,
+            )
+        return mock_delete
+
+    def test_timeout_of_indexed_page_deletes_nothing(self) -> None:
+        # '/removed' really is gone, but '/slow' may hide more pages: wait for a complete crawl
+        mock_delete = self._run_delta({"/slow": "timeout"}, indexed=["/", "/ok", "/slow", "/removed"])
+        mock_delete.assert_not_called()
+
+    def test_server_error_of_indexed_page_deletes_nothing(self) -> None:
+        mock_delete = self._run_delta({"/error": 503}, indexed=["/", "/ok", "/error", "/removed"])
+        mock_delete.assert_not_called()
+
+    def test_not_found_page_is_deleted(self) -> None:
+        mock_delete = self._run_delta({"/gone": 404}, indexed=["/", "/ok", "/gone"])
+        self.assertEqual(mock_delete.call_args[0][1], ["https://example.com/gone"])
+
+    def test_unreachable_page_never_indexed_does_not_block_deletes(self) -> None:
+        # A dead link that was never imported must not keep removed pages forever
+        mock_delete = self._run_delta({"/slow": "timeout"}, indexed=["/", "/ok", "/removed"])
+        self.assertEqual(mock_delete.call_args[0][1], ["https://example.com/removed"])
 
 
 class JiraLoaderUnitTestCase(unittest.TestCase):

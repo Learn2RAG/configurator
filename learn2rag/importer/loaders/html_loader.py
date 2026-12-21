@@ -56,6 +56,20 @@ def _site_root(path: str) -> str:
     return path + '/'
 
 
+# Seconds to wait for a page before counting it as temporarily unreachable
+REQUEST_TIMEOUT = 30
+
+
+def _is_temporary_failure(exc: requests.exceptions.RequestException) -> bool:
+    """True for errors that may go away (timeouts, connection errors, 5xx, 429), False for e.g. 404."""
+    if isinstance(exc, (requests.exceptions.Timeout, requests.exceptions.ConnectionError)):
+        return True
+    response = exc.response
+    if response is None:
+        return False
+    return response.status_code >= 500 or response.status_code == 429
+
+
 def _is_same_site(url: str, base_url: str) -> bool:
     """Check if url is on the same domain and under the same folder as base_url."""
     parsed_url = urlparse(url)
@@ -69,7 +83,7 @@ def _is_same_site(url: str, base_url: str) -> bool:
     return path.startswith(root) or path == root.rstrip('/')
 
 
-def load_html_content(url: str, depth: int = 0, visited: Optional[Set[str]] = None, loader_id: str = "N/A", _base_url: Optional[str] = None, skipped: Optional[Set[str]] = None, progress: Optional["ImportProgress"] = None, _seen_hashes: Optional[Set[str]] = None) -> List[Document]:
+def load_html_content(url: str, depth: int = 0, visited: Optional[Set[str]] = None, loader_id: str = "N/A", _base_url: Optional[str] = None, skipped: Optional[Set[str]] = None, progress: Optional["ImportProgress"] = None, _seen_hashes: Optional[Set[str]] = None, unreachable: Optional[Set[str]] = None) -> List[Document]:
     """
     Load HTML content from a URL and optionally follow links recursively.
 
@@ -82,6 +96,9 @@ def load_html_content(url: str, depth: int = 0, visited: Optional[Set[str]] = No
         _base_url: Internal parameter to track the root URL for domain filtering.
         _seen_hashes: Internal parameter with the content hashes already loaded, so the
             same page reached under two URLs (e.g. '/' and '/index.html') is imported once.
+        unreachable: Collects the linked pages that failed with an error that may go
+            away (timeout, connection error, 5xx, 429). They and the pages only
+            reachable through them are missing from the result.
 
     Returns:
         list: A list of LangChain Document objects with extracted content.
@@ -97,6 +114,9 @@ def load_html_content(url: str, depth: int = 0, visited: Optional[Set[str]] = No
 
     if _seen_hashes is None:
         _seen_hashes = set()
+
+    if unreachable is None:
+        unreachable = set()
 
     # '#section' links point to the same document
     url = urldefrag(url).url
@@ -116,9 +136,11 @@ def load_html_content(url: str, depth: int = 0, visited: Optional[Set[str]] = No
         )
     try:
         # Load the main page content
-        response = requests.get(url)
+        response = requests.get(url, timeout=REQUEST_TIMEOUT)
         response.raise_for_status()
     except requests.exceptions.RequestException as exc:
+        if _is_temporary_failure(exc):
+            unreachable.add(url)
         raise LoaderAccessError(f"HTML source '{url}' is not reachable or returned an error: {exc}") from exc
 
     # Compute one hash for the entire page so all sub-documents share the same value.
@@ -197,7 +219,7 @@ def load_html_content(url: str, depth: int = 0, visited: Optional[Set[str]] = No
                         skipped.add(absolute_link)
                         continue
                     try:
-                        documents.extend(load_html_content(absolute_link, depth=-1 if depth == -1 else depth - 1, visited=visited, loader_id=loader_id, _base_url=_base_url, skipped=skipped, progress=progress, _seen_hashes=_seen_hashes))
+                        documents.extend(load_html_content(absolute_link, depth=-1 if depth == -1 else depth - 1, visited=visited, loader_id=loader_id, _base_url=_base_url, skipped=skipped, progress=progress, _seen_hashes=_seen_hashes, unreachable=unreachable))
                     except LoaderAccessError as exc:
                         # A broken link must not stop the crawl of this page's other links
                         logger.warning(f"Skipping unreachable link {absolute_link}: {exc}")
