@@ -11,17 +11,23 @@ from collections.abc import Mapping
 
 from . import baseline_optimization
 from . import retrieval_optimization
+from . import token_recall_optimization
 
 OPTIMIZATION_STRATEGIES: Dict[str, Callable[..., Any]] = {
     "baseline": baseline_optimization.run,
     "retrieval": retrieval_optimization.run,
+    "token_recall": token_recall_optimization.run
 }
 
+def load_previous_config(results_path: pathlib.Path) -> Dict[str, Any] | None:
+    if results_path.is_file():
+        return json.loads(results_path.read_text()).get("best_config_raw")
+    return None
 
 #TODO : now we need to copy the dataset to here manually it should consider in installation maybe !
 # {storage_path}/datasets/WikiEval/
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Run RAG baseline optimization.")
+    parser = argparse.ArgumentParser(description="Run RAG Optimization.")
     parser.add_argument("task", help="Module task name (e.g., learn2rag.optimization)")
     parser.add_argument("--logging-config", type=str, help="Path to logging config yml")
     parser.add_argument("--registry-path", type=str, help="Path to registry.json")
@@ -31,7 +37,7 @@ def main() -> None:
     parser.add_argument(
         "--strategy",
         type=str,
-        default="baseline",
+        default="token_recall",
         choices=list(OPTIMIZATION_STRATEGIES.keys()),
         help="Which optimization algorithm to run"
     )
@@ -51,12 +57,13 @@ def main() -> None:
 
     output_dir = pathlib.Path("./optimization/output/")
     output_dir.mkdir(parents=True, exist_ok=True)
+    results_path = output_dir / args.dataset / "optimization_results.json"
 
     run_optimization = OPTIMIZATION_STRATEGIES[args.strategy]
-    run_optimization(args.dataset, args.questions, args.trials, output_dir, args.registry_path)
-
+    run_optimization(args.dataset, args.questions, args.trials, output_dir, args.registry_path,
+        previous_config=load_previous_config(results_path)
+    )
     logging.info("optimization is done")
-    results_path = output_dir /args.dataset/ "optimization_results.json"
     logging.info(f"save optimized results here : {results_path}")
     if not results_path.exists():
         logging.warning(f"Optimization results not found at {results_path}")
