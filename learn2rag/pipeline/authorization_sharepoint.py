@@ -37,7 +37,7 @@ async def _iterate_pages(request_builder: Any, description: str) -> AsyncIterato
 
 
 MEMBERS_SITE_GROUP_ID = '5'
-"""ID of the members SharePoint group on a team site, see design.md D10."""
+"""ID that SharePoint gives the members group when it creates a group-connected team site."""
 
 
 class _SiteMembers:
@@ -45,7 +45,7 @@ class _SiteMembers:
 
     Graph cannot list the members of a SharePoint group. On a group-connected team site, the members
     SharePoint group stands for the M365 group that owns the document library. It is recognized by its ID
-    and its name, so that a renamed or reassigned group stays denied instead of being guessed (design.md D10).
+    and its name, so that a renamed or reassigned group stays denied instead of being guessed.
     """
 
     def __init__(self, graph_client: Any, site_id: str, document_library_id: str):

@@ -253,7 +253,7 @@ class SharepointAuthorizationFilterTestCase(_FilterTestBase):
 
 
 class SharepointSiteMembersTestCase(_FilterTestBase):
-    """The members SharePoint group of a group-connected site counts as its M365 group (design.md D10)."""
+    """The members SharePoint group of a group-connected site counts as its M365 group."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -275,7 +275,7 @@ class SharepointSiteMembersTestCase(_FilterTestBase):
     async def test_visitors_group_not_resolved_yet(self) -> None:
         # Not the desired behavior: visitors may read the document in SharePoint. Graph cannot list the
         # members of the visitors group, so it stays denied until SharePoint groups are resolved via
-        # SharePoint REST (follow-up ticket, see design.md D10). Then this expectation changes.
+        # SharePoint REST (follow-up ticket). Then this expectation changes.
         self.set_permissions('a', [[_site_group_permission('4', f'Besucher von {SITE_NAME}')]])
         self.assertEqual(await self.filter.filter_documents(_logged_in(), {'a': {}}), set())
         self.graph.drives.by_drive_id.return_value.get.assert_not_called()
