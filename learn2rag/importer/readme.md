@@ -322,9 +322,12 @@ Loads documents from a SharePoint document library using App-Only authentication
 2. *Certificates & secrets* → *New client secret*: copy its *Value* (`client_secret`). The secret
    expires (at most after 24 months); after that import, access control and login fail.
 3. *API permissions* → *Microsoft Graph* → *Application permissions* → `Sites.Read.All`; with access
-   control (see below) also `Files.Read.All` and `Directory.Read.All`. Grant admin consent.
-4. Look up `site_id` and `document_library_id`, e.g. in the
-   [Graph Explorer](https://developer.microsoft.com/graph/graph-explorer):
+   control (see below) also `Files.Read.All` and `Directory.Read.All`. Grant admin consent; this
+   requires a tenant administrator, so ask an admin to do so if you don't have that role.
+4. Look up `site_id` and `document_library_id`. The easiest way is the
+   [Graph Explorer](https://developer.microsoft.com/graph/graph-explorer), a Microsoft web tool for
+   running Graph API requests in the browser. Sign in with a work account that can read the site,
+   enter each request below into the address bar (method `GET`) and click *Run query*:
    - `GET https://graph.microsoft.com/v1.0/sites/<tenant>.sharepoint.com:/sites/<site-name>` →
      `id` is the `site_id` (form `<host>,<GUID>,<GUID>`, enter it completely).
    - `GET https://graph.microsoft.com/v1.0/sites/<site_id>/drives` → `id` of the library (usually
