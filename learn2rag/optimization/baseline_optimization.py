@@ -242,7 +242,8 @@ def run(
         dataset_name: str, max_questions: int, n_trials: int, 
         output_dir: Union[str, pathlib.Path],
         registry_path: Union[str, pathlib.Path, Dict[str, Any]],
-        user: str = 'anonymous') -> Tuple[
+        user: str = 'anonymous',
+        previous_config: Dict[str, Any] | None = None) -> Tuple[
         Dict[str, Any], List[Any], Dict[str, Any]]:
     logging.info(f"registry_path is : {registry_path}")
     registry = load_registry(registry_path)
@@ -337,17 +338,29 @@ def run(
         output_directory=out / "smac_output",
     )
     state: Dict[str, Any] = {"trial_count": 0, "best_cost": 1.0, "convergence": [], "history": []}
+    default_config = cs.get_default_configuration()
+    initial_configs = [default_config]
+
+    logging.info(f"Default configuration: {dict(default_config)}")
+
+    if previous_config is not None:
+        previous_best = Configuration(cs, values=previous_config)
+
+        if previous_best != default_config:
+            initial_configs.append(previous_best)
+            logging.info(f"Previous best configuration: {dict(previous_best)}")
 
     initial_design = HyperparameterOptimizationFacade.get_initial_design(
-        scenario = scenario,
-        additional_configs = [cs.sample_configuration()]
+        scenario=scenario,
+        n_configs=0,
+        additional_configs=initial_configs
     )
 
     smac = HyperparameterOptimizationFacade(
         scenario=scenario,
         target_function=lambda config, seed=0: objective(
             config, questions, state, answers_dir,prompt_map, user),
-        initial_design = initial_design, logging_level=False
+        initial_design = initial_design, logging_level=False, overwrite= True
     )
     status_logger = logging.getLogger("status")
     progress = OptimizationProgress(
@@ -362,6 +375,7 @@ def run(
         best_cfg = incumbent[0].get_dictionary()
     else:
         best_cfg = incumbent.get_dictionary()
+    best_config_raw = best_cfg.copy()
     best_cfg["prompt"] = prompt_map[best_cfg.pop("prompt_template")]
     importance = param_importance(smac, out)
     total_time = time.time() - t0
@@ -369,6 +383,7 @@ def run(
     results_path = out / "optimization_results.json"
     results_path.write_text(json.dumps({
         "best_config": best_cfg,
+        "best_config_raw": best_config_raw,
         "run_history": state["history"],
         "convergence": state["convergence"],
         "parameter_importance": importance,
