@@ -25,3 +25,11 @@ msgstr "Antworten werden von einer KI erzeugt und können Inhalte enthalten, die
 msgid "You are interacting with an AI system, not a human."
 msgstr "Sie interagieren mit einem KI-System, nicht mit einem Menschen."
 
+#. TRANSLATORS: %(label)s is the name of a data source, e.g. SharePoint
+#, python-format
+msgid "You are not logged in at “%(label)s”. Content from it is missing in the answers."
+msgstr "Sie sind bei „%(label)s“ nicht angemeldet. Inhalte daraus fehlen in den Antworten."
+
+#~ msgid "Log in"
+#~ msgstr "Anmelden"
+

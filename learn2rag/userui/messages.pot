@@ -24,3 +24,8 @@ msgstr ""
 msgid "You are interacting with an AI system, not a human."
 msgstr ""
 
+#. TRANSLATORS: %(label)s is the name of a data source, e.g. SharePoint
+#, python-format
+msgid "You are not logged in at “%(label)s”. Content from it is missing in the answers."
+msgstr ""
+

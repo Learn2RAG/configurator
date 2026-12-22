@@ -65,8 +65,11 @@ msgid "API URL"
 msgstr "API URL"
 
 #, python-format
-msgid "API is not supported: %(api)s"
-msgstr "API wird nicht unterstützt: %(api)s"
+msgid "API connection failed: %(message)s"
+msgstr ""
+
+msgid "API connection succeded."
+msgstr ""
 
 msgctxt "column_heading"
 msgid "API type"
@@ -119,8 +122,8 @@ msgid "Advanced configuration"
 msgstr "Erweiterte Optionen"
 
 msgctxt "firststep"
-msgid "All the files in this directory would be imported. That can take some time."
-msgstr "Alle Dateien in diesem Verzeichnis würden importiert werden. Das kann einige Zeit in Anspruch nehmen."
+msgid "All the files in this directory would be imported after you create a pipeline. That can take some time."
+msgstr ""
 
 msgid "Another model"
 msgstr "Ein weiteres Sprachmodell"
@@ -176,6 +179,9 @@ msgstr "Eine Pipeline selbst konfigurieren"
 msgctxt "heading"
 msgid "Connect an external language model"
 msgstr "Ein externes Sprachmodell anbinden"
+
+msgid "Connection to the provided URL confirmed."
+msgstr ""
 
 msgctxt "column_heading"
 msgid "Consecutive failures"
@@ -616,6 +622,15 @@ msgstr "Ports"
 msgid "Ports are not configured and would be chosen automatically."
 msgstr "Die Ports sind nicht konfiguriert und würden automatisch ausgewählt werden."
 
+#, python-format
+msgid "Possible issue: %(message)s"
+msgstr ""
+
+#, python-format
+msgctxt "flash"
+msgid "Problem with your input: %(message)s"
+msgstr ""
+
 msgctxt "form_label:jira"
 msgid "Projects"
 msgstr "Projekte"
@@ -763,6 +778,15 @@ msgstr "Speicherpfad"
 msgid "The language model is downloading, please wait"
 msgstr "Das Sprachmodell wird heruntergeladen, bitte warten"
 
+msgid "The provided path already exists."
+msgstr ""
+
+msgid "The provided path does not exist."
+msgstr ""
+
+msgid "The provided path exists."
+msgstr ""
+
 msgctxt "flash"
 msgid "The requested data source configuration is not found"
 msgstr "Die gewünschte Datenquellenkonfiguration konnte nicht gefunden werden"
@@ -848,6 +872,17 @@ msgstr "Webseite"
 msgctxt "title"
 msgid "Welcome"
 msgstr "Wilkommen"
+
+msgctxt "flash"
+msgid "With OAuth, tenant_id must be a concrete tenant (GUID or domain such as example.onmicrosoft.com), not common, organizations or consumers."
+msgstr "Mit OAuth muss tenant_id ein konkreter Tenant sein (GUID oder Domäne wie example.onmicrosoft.com), nicht common, organizations oder consumers."
+
+msgctxt "flash"
+msgid "With OAuth, the field site_id is required."
+msgstr "Mit OAuth ist das Feld site_id erforderlich."
+
+msgid "With OAuth, users log in with their Microsoft account in the chat and only get content from documents they may open in SharePoint. The login uses client_id, client_secret and tenant_id of this data source. site_id is required, and tenant_id must be a concrete tenant (GUID or domain, not common). In Entra, the app registration needs the redirect URI <chat URL>/auth/oauth/callback and the delegated permission User.Read."
+msgstr "Mit OAuth melden sich Nutzer im Chat mit ihrem Microsoft-Konto an und bekommen nur Inhalte aus Dokumenten, die sie in SharePoint öffnen dürfen. Der Login verwendet client_id, client_secret und tenant_id dieser Datenquelle. site_id ist erforderlich, und tenant_id muss ein konkreter Tenant sein (GUID oder Domäne, nicht common). In Entra braucht die App-Registrierung die Redirect-URI <Chat-URL>/auth/oauth/callback und die delegierte Berechtigung User.Read."
 
 #, python-format
 msgctxt "firststep"
@@ -996,4 +1031,15 @@ msgstr "Sie haben noch keine Pipelines konfiguriert"
 #~ msgctxt "tooltip"
 #~ msgid "succeeded"
 #~ msgstr "erfolgreich"
+
+#~ msgid "API is not supported: %(api)s"
+#~ msgstr "API wird nicht unterstützt: %(api)s"
+
+#~ msgctxt "firststep"
+#~ msgid "All the files in this directory would be imported. That can take some time."
+#~ msgstr "Alle Dateien in diesem Verzeichnis würden importiert werden. Das kann einige Zeit in Anspruch nehmen."
+
+#~ msgctxt "form_placeholder"
+#~ msgid "Enter the access token again, if required"
+#~ msgstr "Zugriffstoken erneut eingeben, falls erforderlich"
 

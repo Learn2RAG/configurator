@@ -32,7 +32,7 @@ import learn2rag.pipeline.llm
 from ..bootstrap import setup_flask as learn2rag_bootstrap_setup
 from ..data.models import LanguageModelInput
 from ..data.pipelines import PipelineInput
-from ..data.sources import DataSourceInputAdapter, DataSourceInputUnion
+from ..data.sources import DataSourceInputAdapter, DataSourceInputUnion, SharepointSourceInput
 from ..importer.utils.import_state import ImportState
 
 
@@ -146,6 +146,10 @@ def pipeline_status_message(pipeline: dict[str, Any]) -> str:
         return pipeline_status_file(pipeline).read_text().splitlines()[-1]
     except (FileNotFoundError, IndexError):
         return ''
+
+
+# Microsoft placeholders instead of a tenant; the login and the permission check need a concrete tenant
+SHAREPOINT_TENANT_PLACEHOLDERS = ('', 'common', 'organizations', 'consumers')
 
 
 def create_app(config: dict[str, Any]={}) -> Flask:
@@ -393,6 +397,13 @@ def create_app(config: dict[str, Any]={}) -> Flask:
     @app.post('/sources')
     @validate_input('form', DataSourceInputAdapter)
     def source_create(*, data: DataSourceInputUnion) -> 'str | werkzeug.wrappers.response.Response':
+        if isinstance(data, SharepointSourceInput) and data.user_auth_type == 'oauth':
+            if not data.site_id:
+                flash(pgettext('flash', 'With OAuth, the field site_id is required.'), 'error')
+                return redirect(url_for('sources_list'))
+            if data.tenant_id.lower() in SHAREPOINT_TENANT_PLACEHOLDERS:
+                flash(pgettext('flash', 'With OAuth, tenant_id must be a concrete tenant (GUID or domain such as example.onmicrosoft.com), not common, organizations or consumers.'), 'error')
+                return redirect(url_for('sources_list'))
         learn2rag.data.create_entry(app.instance_path, 'sources', data.model_dump())
         flash(pgettext('flash', 'Added a new data source configuration: %(label)s', label=data.label))
         return redirect(url_for('sources_list'))

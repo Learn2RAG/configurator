@@ -64,7 +64,10 @@ msgid "API URL"
 msgstr ""
 
 #, python-format
-msgid "API is not supported: %(api)s"
+msgid "API connection failed: %(message)s"
+msgstr ""
+
+msgid "API connection succeded."
 msgstr ""
 
 msgctxt "column_heading"
@@ -118,7 +121,7 @@ msgid "Advanced configuration"
 msgstr ""
 
 msgctxt "firststep"
-msgid "All the files in this directory would be imported. That can take some time."
+msgid "All the files in this directory would be imported after you create a pipeline. That can take some time."
 msgstr ""
 
 msgid "Another model"
@@ -174,6 +177,9 @@ msgstr ""
 
 msgctxt "heading"
 msgid "Connect an external language model"
+msgstr ""
+
+msgid "Connection to the provided URL confirmed."
 msgstr ""
 
 msgctxt "column_heading"
@@ -615,6 +621,15 @@ msgstr ""
 msgid "Ports are not configured and would be chosen automatically."
 msgstr ""
 
+#, python-format
+msgid "Possible issue: %(message)s"
+msgstr ""
+
+#, python-format
+msgctxt "flash"
+msgid "Problem with your input: %(message)s"
+msgstr ""
+
 msgctxt "form_label:jira"
 msgid "Projects"
 msgstr ""
@@ -762,6 +777,15 @@ msgstr ""
 msgid "The language model is downloading, please wait"
 msgstr ""
 
+msgid "The provided path already exists."
+msgstr ""
+
+msgid "The provided path does not exist."
+msgstr ""
+
+msgid "The provided path exists."
+msgstr ""
+
 msgctxt "flash"
 msgid "The requested data source configuration is not found"
 msgstr ""
@@ -846,6 +870,17 @@ msgstr ""
 
 msgctxt "title"
 msgid "Welcome"
+msgstr ""
+
+msgctxt "flash"
+msgid "With OAuth, tenant_id must be a concrete tenant (GUID or domain such as example.onmicrosoft.com), not common, organizations or consumers."
+msgstr ""
+
+msgctxt "flash"
+msgid "With OAuth, the field site_id is required."
+msgstr ""
+
+msgid "With OAuth, users log in with their Microsoft account in the chat and only get content from documents they may open in SharePoint. The login uses client_id, client_secret and tenant_id of this data source. site_id is required, and tenant_id must be a concrete tenant (GUID or domain, not common). In Entra, the app registration needs the redirect URI <chat URL>/auth/oauth/callback and the delegated permission User.Read."
 msgstr ""
 
 #, python-format

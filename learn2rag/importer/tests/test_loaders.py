@@ -1271,3 +1271,110 @@ class DrupalLoaderUnitTestCase(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_config_entry(entry)
         self.assertTrue(validate_config_entry({**entry, **self.OAUTH_ENTRY}))
+
+
+class SharepointFallbackMetadataTestCase(unittest.TestCase):
+    """A SharePoint file that cannot be parsed still gets the metadata of its data source."""
+
+    def test_unparseable_file_keeps_loader_id_and_document_id(self) -> None:
+        from ..loaders.sharepoint_loader import _parse_file
+
+        item = MagicMock()
+        item.web_url = "https://tenant.sharepoint.com/sites/s/broken.docx"
+        item.object_id = "item-42"
+        item.name = "broken.docx"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "broken.docx"
+            path.write_bytes(b"not a docx")
+            with patch("learn2rag.importer.loaders.sharepoint_loader.UnstructuredFileLoader",
+                       side_effect=RuntimeError("cannot parse")):
+                docs = _parse_file(path, item, loader_id="sp_test")
+
+        self.assertEqual(len(docs), 1)
+        metadata = docs[0].metadata
+        self.assertEqual(metadata["loader_id"], "sp_test")
+        self.assertEqual(metadata["document_id"], "item-42")
+        self.assertEqual(metadata["loader"], "SharePointLoader")
+        self.assertIn("content_hash", metadata)
+        self.assertIn("cannot parse", metadata["error"])
+
+
+class SharepointFolderPathTestCase(unittest.TestCase):
+    """``folder_path`` selects the folder the SharePoint import starts from."""
+
+    @staticmethod
+    def _folder(name: str, object_id: str, children: list) -> MagicMock:
+        folder = MagicMock(is_folder=True, is_file=False, object_id=object_id)
+        folder.name = name
+        folder.get_items.return_value = children
+        return folder
+
+    def _drive(self) -> MagicMock:
+        nested = self._folder("Nested", "folder-nested", [])
+        party = self._folder("Weihnachtsfeier", "folder-party", [nested])
+        root = self._folder("root", "folder-root", [MagicMock(is_folder=False, name="file.docx"), party])
+        drive = MagicMock()
+        drive.get_root_folder.return_value = root
+        return drive
+
+    def test_resolves_path_to_folder_id(self) -> None:
+        from ..loaders.sharepoint_loader import _resolve_folder_id
+
+        drive = self._drive()
+        self.assertEqual(_resolve_folder_id(drive, folder_path="Weihnachtsfeier"), "folder-party")
+        self.assertEqual(_resolve_folder_id(drive, folder_path="/Weihnachtsfeier/Nested/"), "folder-nested")
+
+    def test_folder_id_wins_and_empty_means_root(self) -> None:
+        from ..loaders.sharepoint_loader import _resolve_folder_id
+
+        drive = self._drive()
+        self.assertEqual(_resolve_folder_id(drive, folder_path="Weihnachtsfeier", folder_id="given"), "given")
+        self.assertIsNone(_resolve_folder_id(drive, folder_path="", folder_id=""))
+        drive.get_root_folder.assert_not_called()
+
+    def test_unknown_path_raises(self) -> None:
+        from ..loaders.sharepoint_loader import LoaderAccessError, _resolve_folder_id
+
+        with self.assertRaises(LoaderAccessError):
+            _resolve_folder_id(self._drive(), folder_path="Missing")
+
+    def test_load_starts_at_folder_path(self) -> None:
+        from ..loaders import sharepoint_loader
+
+        drive = self._drive()
+        account = MagicMock(is_authenticated=True)
+        account.sharepoint.return_value.get_site.return_value.get_document_library.return_value = drive
+        with patch.object(sharepoint_loader, "Account", return_value=account), \
+                patch.object(sharepoint_loader, "_authenticate_directly_with_o365"), \
+                patch.object(sharepoint_loader, "_load_items_manual_traversal", return_value=[]) as traversal:
+            sharepoint_loader.load_from_sharepoint(
+                client_id="c", client_secret="s", document_library_id="lib", folder_path="Weihnachtsfeier",
+                auth_with_token=False, tenant_id="tenant", site_id="site")
+
+        self.assertEqual(traversal.call_args.kwargs["folder_id"], "folder-party")
+
+
+class SharepointDocumentIdsTestCase(unittest.TestCase):
+    """The delta import lists the current documents through the same library as the full load."""
+
+    def test_lists_documents_of_the_library_of_the_site(self) -> None:
+        from O365.sharepoint import Site
+        from ..loaders import sharepoint_loader
+
+        drive = SharepointFolderPathTestCase()._drive()
+        # A real O365 Site has no 'storage' attribute, the spec makes the mock behave the same
+        site = MagicMock(spec=Site)
+        site.get_document_library.return_value = drive
+        account = MagicMock(is_authenticated=True)
+        account.sharepoint.return_value.get_site.return_value = site
+        with patch.object(sharepoint_loader, "Account", return_value=account), \
+                patch.object(sharepoint_loader, "_authenticate_directly_with_o365"), \
+                patch.object(sharepoint_loader, "_list_items_web_urls", return_value=["url"]) as list_urls:
+            urls = sharepoint_loader.get_all_sharepoint_document_ids(
+                client_id="c", client_secret="s", document_library_id="lib", folder_path="Weihnachtsfeier",
+                auth_with_token=False, tenant_id="tenant", site_id="site")
+
+        self.assertEqual(urls, ["url"])
+        account.sharepoint.return_value.get_site.assert_called_once_with("site")
+        site.get_document_library.assert_called_once_with("lib")
+        self.assertEqual(list_urls.call_args.kwargs["folder_id"], "folder-party")

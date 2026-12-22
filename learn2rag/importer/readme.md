@@ -317,9 +317,21 @@ Duplicate URLs are automatically skipped via a `visited` set, so there are no in
 Loads documents from a SharePoint document library using App-Only authentication (client credentials).
 
 **Prerequisites:**
-1. Register an Azure AD app with `Sites.Read.All` permission (application permission, not delegated).
-2. Grant admin consent for the permission.
-3. Note down the `client_id`, `client_secret`, `tenant_id`, and `document_library_id`.
+1. Register an app in Microsoft Entra (*App registrations* → *New registration*, single tenant).
+   Note down *Application (client) ID* (`client_id`) and *Directory (tenant) ID* (`tenant_id`).
+2. *Certificates & secrets* → *New client secret*: copy its *Value* (`client_secret`). The secret
+   expires (at most after 24 months); after that import, access control and login fail.
+3. *API permissions* → *Microsoft Graph* → *Application permissions* → `Sites.Read.All`; with access
+   control (see below) also `Files.Read.All` and `Directory.Read.All`. Grant admin consent; this
+   requires a tenant administrator, so ask an admin to do so if you don't have that role.
+4. Look up `site_id` and `document_library_id`. The easiest way is the
+   [Graph Explorer](https://developer.microsoft.com/graph/graph-explorer), a Microsoft web tool for
+   running Graph API requests in the browser. Sign in with a work account that can read the site,
+   enter each request below into the address bar (method `GET`) and click *Run query*:
+   - `GET https://graph.microsoft.com/v1.0/sites/<tenant>.sharepoint.com:/sites/<site-name>` →
+     `id` is the `site_id` (form `<host>,<GUID>,<GUID>`, enter it completely).
+   - `GET https://graph.microsoft.com/v1.0/sites/<site_id>/drives` → `id` of the library (usually
+     starting with `b!`) is the `document_library_id`.
 
 **Configuration:**
 
@@ -345,20 +357,53 @@ Loads documents from a SharePoint document library using App-Only authentication
 | `client_secret` | yes | Azure AD application client secret |
 | `tenant_id` | yes | Azure AD tenant ID |
 | `document_library_id` | yes | SharePoint document library ID |
-| `site_id` | no | SharePoint site ID (required for site-specific access) |
+| `site_id` | no | SharePoint site ID (required with `user_auth_type: "oauth"` and in the admin UI); without it the root site is used |
 | `folder_path` | no | Relative path within the library to restrict loading |
 | `folder_id` | no | Folder ID (alternative to `folder_path`) |
-| `object_ids` | no | List of specific file object IDs to load |
 | `recursive` | no | `"True"` to include subfolders (default `"False"`) |
 | `auth_with_token` | no | Use cached token instead of client credentials (default `"False"`) |
 | `reset_token` | no | Force re-authentication and discard cached token (default `"False"`) |
+| `user_auth_type` | no | `"oauth"`: users only get content from documents they may open in SharePoint (see below); `"none"` (default): all users get all documents |
+
+**Access control (`user_auth_type: "oauth"`):**
+
+Users log in with their Microsoft account in the chat. The login uses the same app registration
+(`client_id`, `client_secret`) and `tenant_id` as the import. `site_id` is required, and `tenant_id`
+must be a concrete tenant (GUID or domain such as `example.onmicrosoft.com`, not `common`). For each
+chat request the permissions are checked with the app token, so the app additionally needs the
+application permissions `Files.Read.All` and `Directory.Read.All`.
+
+Set up in Entra (Microsoft Entra admin center → *App registrations* → the app):
+
+1. *Authentication* → *Add a platform* → *Web*, redirect URI:
+   `<public URL of the chat>/auth/oauth/callback`, e.g. `https://l2r.example.com/auth/oauth/callback`.
+   - Entra only accepts `http://` for `localhost`, so outside of development the chat needs HTTPS
+     (`TLS` in `config.yml` or a proxy).
+   - Behind a proxy, set `CHAT.forwarded-allow-ips` in `config.yml`, otherwise the chat builds the
+     redirect URI with its internal address. A path prefix (e.g. `https://example.com/learn2rag/`) is
+     not supported.
+   - Further redirect URIs can be added, e.g. `http://localhost:9001/auth/oauth/callback` for development.
+2. *API permissions* → *Add a permission* → *Microsoft Graph* → *Delegated permissions* → `User.Read`.
+   Grant admin consent if the tenant requires it.
+
+If the redirect URI does not match, Microsoft shows the error `AADSTS50011` with the redirect URI the
+chat sent. Enter exactly this value in Entra. The same value is the `redirect_uri` parameter in the
+address of the Microsoft login page.
+
+Limitations: SharePoint groups (`siteGroup`, e.g. the visitors group), "People in your organization"
+and "Anyone" links do not grant access in the chat. The exception is the members group of a
+group-connected team site: it counts as the M365 group of the site, recognized by its ID and name. The
+chat does not check that the M365 group is still a member of it. If an admin removes the M365 group
+from the members group, its members lose access in SharePoint but still see the documents in the
+chat. A login is valid for about one hour; afterwards the chat shows "Not logged in" and the user
+logs in again.
 
 **Example output entry:**
 
 ```json
 {
     "metadata": {
-        "source": "https://contoso.sharepoint.com/sites/HR/Policies/leave-policy.pdf",
+        "source": "https://example.sharepoint.com/sites/HR/Policies/leave-policy.pdf",
         "loader_id": "sp_policies",
         "content_hash": "d3f1a2...",
         "file_name": "leave-policy.pdf",
