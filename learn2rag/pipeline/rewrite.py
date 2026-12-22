@@ -6,7 +6,7 @@ import os
 import time
 from .chat import Message
 from .generate import select_history
-from .llm import get_llm
+from .llm import create_chat_model_from_env as get_llm
 
 
 logger = logging.getLogger(__name__)
