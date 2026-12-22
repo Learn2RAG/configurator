@@ -718,6 +718,51 @@ class HtmlLoaderCrawlRobustnessTestCase(unittest.TestCase):
         self.assertIn("https://example.com/ok", {doc.metadata["source"] for doc in docs})
         self.assertTrue(all(call.kwargs.get("timeout") for call in mock_get.call_args_list), "every request has a timeout")
 
+    @patch("learn2rag.importer.loaders.html_loader.requests.get")
+    def test_page_linking_to_itself_is_loaded_once(self, mock_get: MagicMock) -> None:
+        # Page G links to itself in every common form; the crawl must not loop
+        g = """<html><body><p>Page G</p>
+            <a href="g.html">Self, relative</a>
+            <a href="./g.html">Self, dot</a>
+            <a href="https://example.com/dir/g.html">Self, absolute</a>
+            <a href="#top">Self, fragment</a>
+            <a href="">Self, empty</a>
+        </body></html>"""
+        mock_get.side_effect = lambda url, **kwargs: _make_response(g)
+
+        for depth in (-1, 3):
+            with self.subTest(depth=depth):
+                mock_get.reset_mock()
+                docs = load_html_content("https://example.com/dir/g.html", depth=depth, loader_id="test")
+
+                self.assertEqual([doc.metadata["source"] for doc in docs], ["https://example.com/dir/g.html"])
+                self.assertEqual(mock_get.call_count, 1, "G is fetched only once")
+
+    @patch("learn2rag.importer.loaders.html_loader.requests.get")
+    def test_start_page_in_folder_crawls_its_siblings(self, mock_get: MagicMock) -> None:
+        # Starting at /dir1/page1.html crawls the folder /dir1/, and nothing outside it
+        pages = {
+            "https://example.org/dir1/page1.html": """<html><body><p>Page 1</p>
+                <a href="page2.html">Sibling</a>
+                <a href="sub/page3.html">Subfolder</a>
+                <a href="/dir2/other.html">Other folder</a>
+                <a href="/">Site root</a>
+            </body></html>""",
+            "https://example.org/dir1/page2.html": "<html><body><p>Page 2</p></body></html>",
+            "https://example.org/dir1/sub/page3.html": "<html><body><p>Page 3</p></body></html>",
+            "https://example.org/dir2/other.html": "<html><body><p>Other</p></body></html>",
+            "https://example.org/": "<html><body><p>Root</p></body></html>",
+        }
+        mock_get.side_effect = lambda url, **kwargs: _make_response(pages[url])
+        skipped: Set[str] = set()
+        docs = load_html_content("https://example.org/dir1/page1.html", depth=-1, loader_id="test", skipped=skipped)
+
+        self.assertEqual(
+            sorted(doc.metadata["source"] for doc in docs),
+            ["https://example.org/dir1/page1.html", "https://example.org/dir1/page2.html", "https://example.org/dir1/sub/page3.html"],
+        )
+        self.assertEqual(skipped, {"https://example.org/dir2/other.html", "https://example.org/"})
+
 
 # ---------------------------------------------------------------------------
 # Helper
