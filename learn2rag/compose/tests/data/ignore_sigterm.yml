@@ -1,0 +1,7 @@
+---
+services:
+  main:
+    command:
+      - '/bin/sh'
+      - '-c'
+      - "trap '' TERM; sleep 10000"

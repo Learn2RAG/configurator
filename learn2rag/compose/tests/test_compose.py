@@ -3,10 +3,11 @@ import os
 import pathlib
 import time
 import unittest
+import unittest.mock
 import sys
 
 import psutil
-from .. import Project, con, process_running, process_identity
+from .. import Project, active_popens, con, exit_statuses, process_running, process_identity
 
 
 data_dir = pathlib.Path(__file__).parent.resolve() / 'data'
@@ -15,6 +16,17 @@ is_windows = sys.platform == 'win32'
 def get_yaml_path(base_name: str) -> pathlib.Path:
     filename = f"{base_name}_win.yml" if is_windows else f"{base_name}.yml"
     return data_dir / filename
+
+def processes_gone(pid: int) -> bool:
+    """Whether the service `pid` and, on POSIX, every process of its group
+    have exited."""
+    if is_windows:
+        return not psutil.pid_exists(pid)
+    try:
+        os.killpg(pid, 0)
+    except ProcessLookupError:
+        return True
+    return False
 
 class ComposeTestCase(unittest.TestCase):
     project: Project | None
@@ -32,6 +44,7 @@ class ComposeTestCase(unittest.TestCase):
         assert self.project is not None
         self.project.start()
         assert self.project.running
+        pid, = (proc.pid for proc in self.project.services)
         for _ in range(20):
             self.project = Project.get(name)
             assert self.project is not None, "Project disappeared unexpectedly"
@@ -43,6 +56,8 @@ class ComposeTestCase(unittest.TestCase):
         assert not self.project.running
         assert self.project.succeeded
         assert not self.project.failed
+        assert pid not in active_popens
+        assert pid not in exit_statuses
 
     def test_nonzero_exitcode(self) -> None:
         name = 'test_nonzero_exitcode'
@@ -68,6 +83,7 @@ class ComposeTestCase(unittest.TestCase):
         assert self.project is not None
         self.project.start()
         assert self.project.running
+        pid, = (proc.pid for proc in self.project.services)
         for _ in range(20):
             self.project = Project.get(name)
             assert self.project is not None, "Project disappeared unexpectedly"
@@ -81,6 +97,38 @@ class ComposeTestCase(unittest.TestCase):
         assert not self.project.running
         assert not self.project.succeeded
         assert not self.project.failed
+        # stop() returns only once the services have exited
+        assert processes_gone(pid)
+        assert pid not in active_popens
+        assert pid not in exit_statuses
+
+    @unittest.skipIf(is_windows, 'Windows has no SIGTERM to ignore')
+    def test_stop_kills_service_ignoring_sigterm(self) -> None:
+        name = 'test_stop_kills_service_ignoring_sigterm'
+        with unittest.mock.patch('learn2rag.compose.TERMINATE_TIMEOUT', 0.5):
+            self.project = Project.create(get_yaml_path('ignore_sigterm'), name)
+            assert self.project is not None
+            self.project.start()
+            pid, = (proc.pid for proc in self.project.services)
+            # give the shell time to set its trap
+            time.sleep(0.5)
+            self.project.stop()
+            assert processes_gone(pid)
+
+    def test_failed_start_stops_started_services(self) -> None:
+        name = 'test_failed_start_stops_started_services'
+        self.project = Project.create(get_yaml_path('start_fails'), name)
+        assert self.project is not None
+        with self.assertRaises(FileNotFoundError):
+            self.project.start()
+        # the first service was started before the second one failed
+        started, = self.project.services
+        assert processes_gone(started.pid)
+        assert started.pid not in active_popens
+        self.project = Project.get(name, check=False)
+        assert self.project is not None
+        assert not self.project.running
+        assert con.execute('SELECT COUNT(*) FROM services WHERE project = ?', (name,)).fetchone() == (0,)
 
     def test_process_running_process_identity(self) -> None:
         pid = os.getpid()
