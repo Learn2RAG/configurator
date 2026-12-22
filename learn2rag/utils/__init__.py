@@ -18,6 +18,18 @@ def is_windows() -> bool:
     return platform.system() == 'Windows'
 
 
+def torch_device() -> str | None:
+    '''
+    Returns the PyTorch device to load models on, None to let the libraries choose.
+
+    On Intel Macs with an AMD GPU PyTorch reports the MPS backend as available,
+    but loading a model fails: "MPS backend is only supported on devices with unified memory"
+    '''
+    if platform.system() == 'Darwin' and platform.machine() == 'x86_64':
+        return 'cpu'
+    return None
+
+
 @lru_cache()
 def python_package_version(package: str) -> str | None:
     try:
@@ -45,7 +57,9 @@ def normalize_path(path: Path) -> Path:
 def open_web_browser(url: str) -> None:
     'Tries to open the specified URL in a web browser'
     try:
-        if not is_windows():
+        if platform.system() == 'Darwin':
+            subprocess.Popen(['open', url])
+        elif not is_windows():
             subprocess.Popen(['xdg-open', url])
         else:
             subprocess.Popen(['explorer', url])

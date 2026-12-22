@@ -5,15 +5,17 @@ from typing import List, Any, Literal
 import numpy as np
 import warnings
 
+from ..utils import torch_device
+
 
 @lru_cache(maxsize=4)
 def _get_bge_m3_model() -> BGEM3FlagModel:
-    return BGEM3FlagModel("BAAI/bge-m3", use_fp16=True)
+    return BGEM3FlagModel("BAAI/bge-m3", use_fp16=True, devices=torch_device())
 
 
 @lru_cache(maxsize=4)
 def _get_sentence_transformer_model(model_name: str) -> SentenceTransformer:
-    return SentenceTransformer(model_name) # type: ignore[no-any-return]
+    return SentenceTransformer(model_name, device=torch_device()) # type: ignore[no-any-return]
 
 
 def create_embeddings(
