@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 def discover_applications(import_config: Mapping[str, Any]) -> Generator[
     tuple[str, dict[str, str], dict[str, Any]], None, None]:
     for loader_config in import_config['loaders']:
-        if loader_config.get('user_auth_type', 'none') == 'oauth':
+        if loader_config.get('user_auth_type') == 'oauth':
             name = loader_config['loader_id']
             client_id = loader_config.get('oauth_client_id', '')
             client_secret = loader_config.get('oauth_client_secret', '')

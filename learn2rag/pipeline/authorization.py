@@ -28,9 +28,15 @@ class NoAuthorizationFilter(AuthorizationFilter):
         """
         return set(documents.keys())
 
+
+class DenyAllAuthorizationFilter(AuthorizationFilter):
+    'Authorization filter that denies access to any documents.'
+    async def filter_documents(self, user_auth: Any, documents: Mapping[str, Any]) -> set[str]:
+        return set()
+
+
 def _create_authorization_filter(entry: Dict[str, str]) -> AuthorizationFilter:
-    user_auth_type = entry.get('user_auth_type', 'none')
-    logger.debug(f'{user_auth_type = }')
+    user_auth_type = entry.get('user_auth_type')
     if user_auth_type == 'none':
         return NoAuthorizationFilter()
 
@@ -56,7 +62,8 @@ def _create_authorization_filter(entry: Dict[str, str]) -> AuthorizationFilter:
             document_library_id=entry["document_library_id"]
         )
 
-    raise NotImplementedError()
+    logger.error('Misconfigured source %s with user_auth_type = %s; all access to this source is denied', loader_type, user_auth_type)
+    return DenyAllAuthorizationFilter()
 
 
 _filters: Dict[str, AuthorizationFilter] = {}
