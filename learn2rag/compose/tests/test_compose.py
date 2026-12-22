@@ -6,7 +6,7 @@ import unittest
 import sys
 
 import psutil
-from .. import Project, con, process_running, process_start
+from .. import Project, con, process_running, process_identity
 
 
 data_dir = pathlib.Path(__file__).parent.resolve() / 'data'
@@ -82,12 +82,12 @@ class ComposeTestCase(unittest.TestCase):
         assert not self.project.succeeded
         assert not self.project.failed
 
-    def test_process_running_process_start(self) -> None:
+    def test_process_running_process_identity(self) -> None:
         pid = os.getpid()
-        start = process_start(pid)
-        assert start is not None
+        identity = process_identity(pid)
+        assert identity is not None
         assert process_running(pid)
-        assert process_running(pid, start)
+        assert process_running(pid, identity)
         # same pid, but another process
         assert not process_running(pid, '0.0')
 
@@ -103,10 +103,10 @@ class ComposeTestCase(unittest.TestCase):
         self.project = Project.create(get_yaml_path('sleep'), name)
         assert self.project is not None
         self.project.start()
-        pid, start = con.execute(
-            'SELECT pid, process_start FROM services WHERE project = ?', (name,)).fetchone()
-        assert start == process_start(pid)
-        con.execute("UPDATE services SET process_start = '0.0' WHERE project = ?", (name,))
+        pid, identity = con.execute(
+            'SELECT pid, identity FROM services WHERE project = ?', (name,)).fetchone()
+        assert identity == process_identity(pid)
+        con.execute("UPDATE services SET identity = '0.0' WHERE project = ?", (name,))
         con.commit()
         return psutil.Process(pid)
 
