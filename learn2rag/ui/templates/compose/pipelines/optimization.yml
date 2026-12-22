@@ -41,6 +41,9 @@ files:
           format: "%(created)f %(request_id)s %(activity)s %(message)s"
           defaults:
             request_id: null
+        status:
+          format: "%(message)s %(asctime)s"
+          datefmt: "%Y-%m-%d %H:%M"
       handlers:
         display:
           class: logging.StreamHandler
@@ -70,11 +73,22 @@ files:
           filename: '{{storage_path}}/logs/debug.log'
           encoding: utf-8
         {% endif %}
+        status_file:
+          class: logging.FileHandler
+          level: INFO
+          formatter: status
+          filename: '{{storage_path}}/logs/status.log'
+          mode: 'w'
+          encoding: utf-8
       loggers:
         profiling:
           handlers:
             - profiling_display
             - profiling_file
+          propagate: no
+        status:
+          handlers:
+            - status_file
           propagate: no
       root:
         level: DEBUG
@@ -125,3 +139,5 @@ services:
       LLM_API_URL: '{{language_model.url}}'
       LLM_API_TOKEN: '{{language_model.token}}'
       LLM_API_MODEL: '{{language_model.model}}'
+      LLM_API_REASONING: '{{ language_model.reasoning if language_model.reasoning is defined else "" }}'
+      LLM_API_NUM_CTX: '{{ language_model.num_ctx if language_model.num_ctx is defined else "" }}'

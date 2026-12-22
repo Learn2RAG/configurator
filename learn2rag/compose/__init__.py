@@ -51,44 +51,61 @@ CREATE TABLE IF NOT EXISTS services (
   name TEXT NOT NULL,
   pid INTEGER NOT NULL
 );
+''', '''
+ALTER TABLE services ADD identity TEXT;
 ''']
 
+# How long services get to exit after being asked to terminate before they are
+# killed.
+TERMINATE_TIMEOUT = 5.0
 
-def kill_process(pid: int) -> None:
-    if hasattr(os, 'killpg'):
-        logger.debug('Using os.killpg for process group %s', pid)
-        os.killpg(os.getpgid(pid), signal.SIGTERM)
-    else:
+
+def terminate_processes(pids: list[int]) -> None:
+    """Terminate the services `pids` together with their child processes and
+    wait until they have exited, so that their ports and files are free again.
+    Whatever still runs after TERMINATE_TIMEOUT seconds is killed.
+
+    The services are terminated together and waited for together, so stopping
+    a project takes at most about TERMINATE_TIMEOUT seconds, not that much per
+    service.
+    """
+    processes: list[psutil.Process] = []
+    for pid in pids:
         try:
             parent = psutil.Process(pid)
-            procs = parent.children(recursive=True)
-            procs.append(parent)
+            tree = [parent, *parent.children(recursive=True)]
+        except psutil.Error:
+            tree = []
+        processes += tree
+        if hasattr(os, 'killpg'):
+            # Each service is started in a new session, so its pid is also its
+            # process group id. The group also holds descendants whose parent
+            # already exited, which children() does not find.
+            try:
+                os.killpg(pid, signal.SIGTERM)
+            except OSError as e:
+                logger.debug('Could not terminate process group %s: %s', pid, e)
+        else:
+            for process in tree:
+                with contextlib.suppress(psutil.Error):
+                    process.terminate()
 
-            logger.debug('Found process tree for %s with %d processes', pid, len(procs))
+    _, alive = psutil.wait_procs(processes, timeout=TERMINATE_TIMEOUT)
+    if alive:
+        logger.warning('Killing %d processes which did not terminate within %s seconds: %s',
+                       len(alive), TERMINATE_TIMEOUT, [process.pid for process in alive])
+        for process in alive:
+            with contextlib.suppress(psutil.Error):
+                process.kill()
+        psutil.wait_procs(alive, timeout=TERMINATE_TIMEOUT)
 
-            for p in procs:
-                try:
-                    logger.debug('Terminating process %s', p.pid)
-                    p.terminate()
-                except psutil.NoSuchProcess:
-                    pass
 
-            logger.debug('Waiting up to 5 seconds for processes to terminate and release ports...')
-            gone, alive = psutil.wait_procs(procs, timeout=5)
-
-            if alive:
-                logger.warning('%d processes refused to terminate gracefully. Forcing kill.', len(alive))
-                for p in alive:
-                    try:
-                        logger.debug('Force killing process %s', p.pid)
-                        p.kill()
-                    except psutil.NoSuchProcess:
-                        pass
-            else:
-                logger.debug('All processes in tree %s terminated gracefully.', pid)
-
-        except psutil.NoSuchProcess:
-            logger.debug('Process %s already stopped, nothing to kill.', pid)
+def forget_processes(pids: list[int]) -> None:
+    """Drop what is kept in memory about the processes `pids`, once their
+    project is stopped."""
+    for pid in pids:
+        active_popens.pop(pid, None)
+        exit_statuses.pop(pid, None)
 
 
 def init_db(con: sqlite3.Connection) -> None:
@@ -100,7 +117,32 @@ def init_db(con: sqlite3.Connection) -> None:
             logger.debug('Database initialization: %s', e)
 
 
-def process_running(pid: int) -> bool:
+def process_identity(pid: int) -> str | None:
+    """A key that identifies the process `pid` among all processes that ever
+    had this pid, or None if there is no such process.
+
+    It is the start time from psutil's Process._get_ident(), which psutil
+    itself uses against pid reuse: since boot on Linux, NetBSD and macOS, so
+    it does not shift when the system clock is set, and create_time()
+    elsewhere.
+    """
+    try:
+        _, start = psutil.Process(pid)._get_ident()  # type: ignore[attr-defined]
+    except psutil.Error:
+        return None
+    return repr(start)
+
+
+def process_running(pid: int, identity: str | None = None) -> bool:
+    """Whether the process recorded as `pid` is still running.
+
+    The operating system reuses pids, e.g. after a reboot or when the
+    configurator was not shut down cleanly. When the identity of the process
+    (see process_identity) was recorded with the pid, a process with that pid
+    but another identity is a different process and the recorded one is gone.
+    Without a recorded identity, a pid owned by another user counts as reused
+    (POSIX only).
+    """
     # I comment it because it seems for windows kill(pid,0) does not work
     # try:
     #     process = psutil.Process(pid)
@@ -111,10 +153,20 @@ def process_running(pid: int) -> bool:
     #     return process.is_running()
     try:
         process = psutil.Process(pid)
-    except psutil.NoSuchProcess:
+        if identity is not None:
+            if process_identity(pid) != identity:
+                logger.debug('Pid %s was reused by another process, treating the recorded process as stopped', pid)
+                return False
+        elif hasattr(os, 'getuid') and process.uids().real != os.getuid():
+            # No identity was recorded (rows from older versions). Our services
+            # run as our own user, so a pid owned by another user was reused,
+            # e.g. by a system process after a reboot.
+            logger.debug('Pid %s is owned by uid %s, treating the recorded process as stopped', pid, process.uids().real)
+            return False
+    except psutil.Error:
         return False
     else:
-        return process.is_running()
+        return bool(process.is_running())
 
 def healthy(value: list[str]) -> bool:
     assert len(value) == 4
@@ -243,8 +295,7 @@ class Project():
             project.healthcheck()
 
         return project
-    # TODO : check for memory leak
-    # If a process stops on its own, check() runs and cleans up the dictionary. But if a user manually stops a project (triggering Project.stop() directly), check() never runs. The processes are killed, but their handles stay in active_popens forever, causing a memory leak
+
     def check(self) -> None:
         con = get_connection()
         cur = con.cursor()
@@ -261,24 +312,21 @@ class Project():
         if not hasattr(signal, "SIGCHLD"):
             for row in rows:
                 pid = row['pid']
-                if pid in active_popens:
-                    ret = active_popens[pid].poll()
+                # another thread may forget the process at any time
+                if (proc := active_popens.get(pid)) is not None:
+                    ret = proc.poll()
                     if ret is not None:
                         exit_statuses[pid] = ret
 
-        if stopped := list(filter(lambda row: not process_running(row['pid']), rows)):
+        if stopped := list(filter(lambda row: not process_running(row['pid'], row['identity']), rows)):
             logger.info('Stopping project %s due to stopped services: %s', self.name, [row['name'] for row in stopped])
             try:
                 self.stop(stopped=stopped)
             except ProjectNotRunning:
                 # Another thread noticed the same stopped services and stopped it first.
+                # It also forgot their exit statuses, so take the outcome it stored.
                 logger.debug('Project %s was already stopped', self.name)
-                self.running = False
-
-            for process in stopped:
-                pid = process['pid']
-                if pid in active_popens:
-                    del active_popens[pid]
+                self._refresh()
 
     def _refresh(self) -> None:
         cur = get_connection().cursor()
@@ -329,7 +377,7 @@ class Project():
 
         # Writing files and launching processes can be slow, so it happens outside any transaction.
         self.services = []
-        launched: list[tuple[str, subprocess.Popen[Any]]] = []
+        launched: list[dict[str, Any]] = []
         try:
             # files
             for file in self.content.get('files', []):
@@ -366,28 +414,39 @@ class Project():
                 proc = subprocess.Popen(service['command'], **popen_args)
                 # we dont delete because for windows we need to retrive the exit code
                 active_popens[proc.pid] = proc
-                launched.append((name, proc))
                 self.services.append(proc)
+                launched.append({
+                    'project': self.name,
+                    'name': name,
+                    'pid': proc.pid,
+                    # None if the process already exited; it is then checked by pid only
+                    'identity': process_identity(proc.pid),
+                })
 
             with transaction() as cur:
-                cur.executemany('INSERT INTO services (project, name, pid) VALUES (:project, :name, :pid)', [
-                    {'project': self.name, 'name': name, 'pid': proc.pid} for name, proc in launched
-                ])
+                cur.executemany('INSERT INTO services (project, name, pid, identity) VALUES (:project, :name, :pid, :identity)', launched)
         except BaseException:
-            # Undo: stop whatever was launched and release the claim on the project.
-            for _, proc in launched:
-                with contextlib.suppress(Exception):
-                    kill_process(proc.pid)
-            with transaction() as cur:
-                cur.execute('DELETE FROM services WHERE project = :project', {'project': self.name})
-                cur.execute('UPDATE projects SET running = FALSE WHERE name = :name', {'name': self.name})
+            # Undo: stop whatever was launched, as nothing could stop it later and
+            # it would hold its ports, then release the claim on the project.
+            pids = [proc.pid for proc in self.services]
+            try:
+                if pids:
+                    logger.warning('Could not start project %s, stopping its started services: %s', self.name, pids)
+                    terminate_processes(pids)
+                    forget_processes(pids)
+            finally:
+                with transaction() as cur:
+                    cur.execute('DELETE FROM services WHERE project = :project', {'project': self.name})
+                    cur.execute('UPDATE projects SET running = FALSE WHERE name = :name', {'name': self.name})
             raise
         self.running = True
 
     def stop(self, stopped: list[dict[str, Any]]=[]) -> None:
         # FIXME: consider only main process exiting with exit code 0 as success
-        self.succeeded = len(stopped) != 0 and all(process['pid'] in exit_statuses for process in stopped) and all(exit_statuses[process['pid']] == 0 for process in stopped)
-        self.failed = any(process['pid'] in exit_statuses and exit_statuses[process['pid']] != 0 for process in stopped)
+        # Look each status up once: another thread may forget it at any time.
+        statuses = [exit_statuses.get(process['pid']) for process in stopped]
+        self.succeeded = len(statuses) != 0 and all(status == 0 for status in statuses)
+        self.failed = any(status is not None and status != 0 for status in statuses)
         with transaction() as cur:
             cur.execute('UPDATE projects SET running = FALSE, succeeded = :succeeded, failed = :failed WHERE name = :name AND running = TRUE', {
                 'name': self.name,
@@ -397,19 +456,22 @@ class Project():
             if cur.rowcount != 1:
                 raise ProjectNotRunning(f'Could not mark the project {self.name} as stopped ({cur.rowcount} != 1)')
             cur.execute('SELECT * FROM services WHERE project = :project', {'project': self.name})
-            services = cur.fetchall()
+            rows = cur.fetchall()
             cur.execute('DELETE FROM services WHERE project = :project', {'project': self.name})
 
-        # Killing can take a while (up to 5 s on Windows), so it happens after the commit.
+        # Stopping can take a while (see TERMINATE_TIMEOUT), so it happens after the
+        # commit, when the database is no longer locked.
         stopped_names = {process['name'] for process in stopped}
-        for row in services:
-            if row['name'] not in stopped_names:
-                try:
-                    kill_process(row['pid'])
-                    # TODO wait for services to actually terminate
-                except (ProcessLookupError, OSError):
-                    logger.debug('Attempted to stop a process which does not exist: %s', dict(row))
-                except Exception as e:
-                    logger.debug('Attempted to stop a process but got exception: %s, %s', dict(row), e)
+        running_pids = []
+        for row in rows:
+            if row['name'] in stopped_names:
+                continue
+            if not process_running(row['pid'], row['identity']):
+                # never kill whatever process reuses the pid now
+                logger.debug('Not killing process which is no longer running: %s', dict(row))
+                continue
+            running_pids.append(row['pid'])
+        terminate_processes(running_pids)
+        forget_processes([row['pid'] for row in rows])
         self.running = False
         logger.debug('Stopped project: %s', self.name)

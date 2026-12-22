@@ -1,5 +1,6 @@
 import logging
 import os
+import threading
 import httpx
 from pydantic import SecretStr
 from langchain_core.language_models.chat_models import BaseChatModel
@@ -8,7 +9,8 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_ollama import ChatOllama
 from langchain_openai import ChatOpenAI
 from typing import Any, ClassVar
-
+from openai import AsyncOpenAI
+from ragas.llms import llm_factory
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +62,7 @@ class OpenAIClient(LLMClient):
     ID = 'ChatOpenAI'
     LABEL = 'OpenAI'
 
-    def __init__(self, *, url: str, token: SecretStr, model: str, proxy: str | None) -> None:
+    def __init__(self, *, url: str, token: SecretStr, model: str, proxy: str | None, **_: Any) -> None:
         self.chat_model = ChatOpenAI(
             model=model,
             temperature=0,
@@ -75,11 +77,19 @@ class OllamaClient(LLMClient):
     ID = 'ChatOllama'
     LABEL = 'Ollama'
 
-    def __init__(self, *, url: str, token: str | None, model: str, proxy: str | None) -> None:
+    def __init__(self, *, url: str, token: str | None, model: str, proxy: str | None,
+                 reasoning: bool | str | None = None, num_ctx: int | None = None) -> None:
+        # None means: use the model/Ollama default
+        extra: dict[str, Any] = {}
+        if reasoning is not None:
+            extra['reasoning'] = reasoning
+        if num_ctx is not None:
+            extra['num_ctx'] = num_ctx
         self.chat_model = ChatOllama(
             model=model,
             temperature=0,
             base_url=url,
+            **extra,
             client_kwargs={
                 'headers': {'Authorization': f'Bearer {token}'} if token else {},
                 'proxy': proxy,
@@ -120,8 +130,32 @@ class FakeClient(LLMClient):
     ID = 'ChatFake'
     LABEL = None
 
-    def __init__(self, *, url: str, token: str | None, model: str, proxy: str | None) -> None:
+    def __init__(self, *, url: str, token: str | None, model: str, proxy: str | None, **_: Any) -> None:
         self.chat_model = TestFakeChatModel()
+
+
+def _parse_reasoning(value: str | None) -> bool | str | None:
+    '''"true"/"false" -> bool, "low"/"medium"/"high" -> str, empty/"none"/invalid -> None (model default)'''
+    if not value or value.lower() == 'none':
+        return None
+    v = value.lower()
+    if v in ('true', 'false'):
+        return v == 'true'
+    if v in ('low', 'medium', 'high'):
+        return v
+    logger.warning('Invalid LLM_API_REASONING=%r. Using the model default.', value)
+    return None
+
+
+def _parse_int(name: str) -> int | None:
+    value = os.environ.get(name)
+    if not value:
+        return None
+    try:
+        return int(value)
+    except ValueError:
+        logger.warning('Invalid integer for %s=%r. Ignoring.', name, value)
+        return None
 
 
 def chat_model_from_env() -> BaseChatModel:
@@ -134,11 +168,53 @@ def chat_model_from_env() -> BaseChatModel:
         'token': os.environ.get('LLM_API_TOKEN') or None,
         'model': os.environ.get('LLM_API_MODEL'),
         'proxy': os.environ.get('LLM_API_PROXY') or None,
+        'reasoning': _parse_reasoning(os.environ.get('LLM_API_REASONING')),
+        'num_ctx': _parse_int('LLM_API_NUM_CTX'),
     }
     logger.debug('Using LLM args: %s', llm_kwargs)
     return llms[llm_id](**llm_kwargs).chat_model
 
 
-llm = chat_model_from_env() if 'LLM_API_TYPE' in os.environ else None
-if not llm:
-    logger.warning('LLM is not configured')
+_llm: BaseChatModel | None = None
+_llm_initialized = False
+_llm_lock = threading.Lock()
+
+
+def get_llm() -> BaseChatModel | None:
+    '''Lazy initialization of the LLM.'''
+    global _llm, _llm_initialized
+    if not _llm_initialized:
+        with _llm_lock:
+            if not _llm_initialized:
+                if 'LLM_API_TYPE' in os.environ:
+                    _llm = chat_model_from_env()
+                else:
+                    logger.warning('LLM is not configured')
+                _llm_initialized = True
+    return _llm
+
+def ragas_llm_from_env() -> Any:     #ragas.metrics.collections doesn't support LangchainLLMWrapper (deprecated)
+    llm_id = os.environ.get('LLM_API_TYPE', OpenAIClient.ID)
+
+    if llm_id == FakeClient.ID:
+        return None
+    url = os.environ.get('LLM_API_URL')
+    token = os.environ.get('LLM_API_TOKEN') or None
+    model = os.environ.get('LLM_API_MODEL')
+
+    if url is None or model is None:
+        raise ValueError("LLM_API_URL and LLM_API_MODEL must be configured.")
+
+    if llm_id == OllamaClient.ID:
+        url = f"{url.rstrip('/')}/v1"
+        token = token or 'ollama'
+
+    client = AsyncOpenAI(
+        base_url = url,
+        api_key = token,
+    )
+
+    return llm_factory(
+        model,
+        client=client,
+    )

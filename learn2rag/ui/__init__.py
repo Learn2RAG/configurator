@@ -45,9 +45,6 @@ from datetime import datetime
 
 import platformdirs
 
-logging.getLogger().addHandler(flask.logging.default_handler)
-logging.getLogger().setLevel(logging.DEBUG)
-
 docs_dir = platformdirs.user_documents_dir()
 
 import werkzeug
@@ -158,6 +155,8 @@ def create_app(config: dict[str, Any]={}) -> Flask:
         __name__,
         instance_path=config.get('flask', {}).get('instance_path', default_instance_path),
     )
+    # Logging is configured by the launcher (logging.yml); Flask's own handler would print every record a second time
+    app.logger.removeHandler(flask.logging.default_handler)
     app.config.from_mapping(
         SECRET_KEY='dev',
         OLLAMA={'port': 11434},
@@ -221,7 +220,7 @@ def create_app(config: dict[str, Any]={}) -> Flask:
         suggested_models = app.config.get('SUGGESTED_MODELS', {})
         return {
             'suggested_models': suggested_models,
-            'firststeps_model': suggested_models.get('gemma4_26b'),
+            'firststeps_model': suggested_models.get('gemma4_31b'),
             'models': learn2rag.data.get_all(app.instance_path, 'models'),
             'sources': learn2rag.data.get_all(app.instance_path, 'sources'),
             'pipelines': learn2rag.data.get_all(app.instance_path, 'pipelines'),
@@ -230,12 +229,17 @@ def create_app(config: dict[str, Any]={}) -> Flask:
     atexit.register(atexit_handler)
 
     # TODO: let the user configure the directory for ollama data before starting it?
-    try:
-        project = start_project('ollama', components_template_path / 'ollama.yml', Path(app.instance_path) / 'ollama', app.config['OLLAMA'])
-        setattr(app, 'ollama_client', ollama.Client(host='http://localhost:' + str(app.config['OLLAMA']['port'])))
-    except Exception as e:
-        app.logger.exception(e)
-        app.logger.warning('Ollama is already running or failed to start')
+    ollama_binary = Path('.').absolute() / 'services' / 'ollama' / ('ollama.exe' if is_windows() else 'bin/ollama')
+    if not ollama_binary.is_file():
+        # Not an error: Ollama is optional when only external LLM APIs are used.
+        app.logger.info('Ollama is not installed (%s not found); local models are disabled', ollama_binary)
+    else:
+        try:
+            project = start_project('ollama', components_template_path / 'ollama.yml', Path(app.instance_path) / 'ollama', app.config['OLLAMA'])
+            setattr(app, 'ollama_client', ollama.Client(host='http://localhost:' + str(app.config['OLLAMA']['port'])))
+        except Exception as e:
+            app.logger.exception(e)
+            app.logger.warning('Ollama is already running or failed to start')
 
     @app.context_processor
     def inject_version() -> dict[str, str | None]:
@@ -481,6 +485,15 @@ def create_app(config: dict[str, Any]={}) -> Flask:
             # FIXME
             language_model['url'] = language_model['url'].replace('http://', 'https://', 1)
             app.logger.info(f"SSL detected. Altered LLM API URL to: {language_model['url']}")
+
+        # Per-model defaults (reasoning, num_ctx) from SUGGESTED_MODELS, matched by model name
+        for suggested in app.config.get('SUGGESTED_MODELS', {}).values():
+            suggested_config = suggested.get('config', {})
+            if suggested_config.get('model') == language_model.get('model'):
+                for key in ('reasoning', 'num_ctx'):
+                    if key in suggested_config:
+                        language_model.setdefault(key, suggested_config[key])
+                break
 
         # Format the import config
         import_config = {

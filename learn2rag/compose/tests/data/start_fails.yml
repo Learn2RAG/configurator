@@ -1,0 +1,10 @@
+---
+services:
+  main:
+    command:
+      - '/bin/sh'
+      - '-c'
+      - 'sleep 10000'
+  missing:
+    command:
+      - '/nonexistent/learn2rag-compose-test-command'

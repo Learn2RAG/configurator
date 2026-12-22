@@ -180,15 +180,13 @@ def test_failed_start_cleans_up(tmp_path: Path) -> None:
     project = Project.create(project_file, 'broken')
     assert project is not None
 
-    before = set(active_popens)
     with pytest.raises(OSError):
         project.start()
 
     # The service that did launch was stopped again.
-    launched = set(active_popens) - before
-    assert len(launched) == 1
-    for pid in launched:
-        assert wait_for(lambda: not psutil.pid_exists(pid) or psutil.Process(pid).status() == psutil.STATUS_ZOMBIE)
+    launched, = project.services
+    assert not psutil.pid_exists(launched.pid)
+    assert launched.pid not in active_popens
 
     # The project is not left marked as running, so it can be removed or started again.
     stored = Project.get('broken')
