@@ -7,7 +7,7 @@ import unittest.mock
 import sys
 
 import psutil
-from .. import Project, active_popens, con, exit_statuses, process_running, process_identity
+from .. import Project, active_popens, exit_statuses, get_connection, process_running, process_identity
 
 
 data_dir = pathlib.Path(__file__).parent.resolve() / 'data'
@@ -128,7 +128,8 @@ class ComposeTestCase(unittest.TestCase):
         self.project = Project.get(name, check=False)
         assert self.project is not None
         assert not self.project.running
-        assert con.execute('SELECT COUNT(*) FROM services WHERE project = ?', (name,)).fetchone() == (0,)
+        count, = get_connection().execute('SELECT COUNT(*) FROM services WHERE project = ?', (name,)).fetchone()
+        assert count == 0
 
     def test_process_running_process_identity(self) -> None:
         pid = os.getpid()
@@ -151,6 +152,7 @@ class ComposeTestCase(unittest.TestCase):
         self.project = Project.create(get_yaml_path('sleep'), name)
         assert self.project is not None
         self.project.start()
+        con = get_connection()
         pid, identity = con.execute(
             'SELECT pid, identity FROM services WHERE project = ?', (name,)).fetchone()
         assert identity == process_identity(pid)
@@ -188,6 +190,7 @@ class ComposeTestCase(unittest.TestCase):
         self.project = Project.create(get_yaml_path('sleep'), name)
         assert self.project is not None
         self.project.start()
+        con = get_connection()
         service_pid, = con.execute('SELECT pid FROM services WHERE project = ?', (name,)).fetchone()
         self._kill(psutil.Process(service_pid))
         # A reused pid belongs to a process started later than the recorded

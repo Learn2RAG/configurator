@@ -7,8 +7,9 @@ import signal
 import sqlite3
 import ssl
 import subprocess
+import threading
 import urllib.request
-from typing import Any, Optional
+from typing import Any, Iterator, Optional
 
 import jinja2
 import psutil
@@ -181,12 +182,78 @@ def healthy(value: list[str]) -> bool:
         return False
 
 
-con = sqlite3.connect(
-    os.environ.get('COMPOSE_DB', 'compose.db'),
-    # FIXME
-    check_same_thread=False,
-)
-init_db(con)
+# How long a connection waits for another thread/process holding a write lock.
+DB_TIMEOUT = 30.0
+
+_local = threading.local()
+_db_path: Path
+
+
+def _connect(path: Path) -> sqlite3.Connection:
+    con = sqlite3.connect(path, timeout=DB_TIMEOUT)
+    con.row_factory = sqlite3.Row
+    return con
+
+
+def use_database(path: str | Path) -> None:
+    """Point all threads at the compose database in `path`, creating it if needed.
+
+    The path is made absolute here, so every thread opens the same file even if
+    the CWD changes later. Threads reconnect on their next database access.
+    """
+    global _db_path
+    path = Path(path).absolute()
+    with contextlib.closing(_connect(path)) as con:
+        # WAL lets readers proceed while another connection is writing.
+        con.execute('PRAGMA journal_mode=WAL')
+        init_db(con)
+        con.commit()
+    _db_path = path
+
+
+def get_connection() -> sqlite3.Connection:
+    """Return this thread's own connection to the compose database.
+
+    sqlite3 connections must not be used by several threads at once, and the UI
+    serves requests from a thread pool, so each thread gets its own connection.
+    SQLite's file locking (plus the busy timeout) coordinates between them, and
+    between separate processes using the same database.
+    """
+    con: sqlite3.Connection | None = getattr(_local, 'con', None)
+    if con is None or getattr(_local, 'path', None) != _db_path:
+        if con is not None:
+            con.close()
+        con = _local.con = _connect(_db_path)
+        _local.path = _db_path
+    return con
+
+
+@contextlib.contextmanager
+def transaction() -> Iterator[sqlite3.Cursor]:
+    """Run a write transaction on this thread's connection; commit, or roll back on error.
+
+    BEGIN IMMEDIATE takes the write lock up front, so concurrent writers wait
+    (up to DB_TIMEOUT) instead of failing halfway through.
+    """
+    con = get_connection()
+    cur = con.cursor()
+    cur.execute('BEGIN IMMEDIATE')
+    try:
+        yield cur
+    except BaseException:
+        con.rollback()
+        raise
+    else:
+        con.commit()
+    finally:
+        cur.close()
+
+
+class ProjectNotRunning(AssertionError):
+    """The project was already stopped, e.g. by another thread."""
+
+
+use_database(os.environ.get('COMPOSE_DB', 'compose.db'))
 
 
 class Project():
@@ -207,15 +274,8 @@ class Project():
             with open(compose_file) as f:
                 content = yaml.safe_load(f)
         assert len(content['services']) > 0
-        cur = con.cursor()
-        cur.execute('BEGIN EXCLUSIVE')
-        try:
+        with transaction() as cur:
             cur.execute('INSERT INTO projects (name, content) VALUES (:name, :content)', {'name': name, 'content': json.dumps(content)})
-        except sqlite3.IntegrityError as e:
-            con.rollback()
-            raise e
-        con.commit()
-        cur.close()
         return Project.get(name, check=False)
 
     @staticmethod
@@ -237,23 +297,48 @@ class Project():
         return project
 
     def check(self) -> None:
+        con = get_connection()
         cur = con.cursor()
-        cur.row_factory = sqlite3.Row  # type: ignore[assignment]
         cur.execute('SELECT * FROM services WHERE project = :project', {'project': self.name})
         rows = cur.fetchall()
         cur.close()
 
+        if not rows:
+            # Another thread may have stopped the project (and deleted its services)
+            # after this object was loaded, so re-read its state.
+            self._refresh()
+            return
+
         if not hasattr(signal, "SIGCHLD"):
             for row in rows:
                 pid = row['pid']
-                if pid in active_popens:
-                    ret = active_popens[pid].poll()
+                # another thread may forget the process at any time
+                if (proc := active_popens.get(pid)) is not None:
+                    ret = proc.poll()
                     if ret is not None:
                         exit_statuses[pid] = ret
 
         if stopped := list(filter(lambda row: not process_running(row['pid'], row['identity']), rows)):
             logger.info('Stopping project %s due to stopped services: %s', self.name, [row['name'] for row in stopped])
-            self.stop(stopped=stopped)
+            try:
+                self.stop(stopped=stopped)
+            except ProjectNotRunning:
+                # Another thread noticed the same stopped services and stopped it first.
+                # It also forgot their exit statuses, so take the outcome it stored.
+                logger.debug('Project %s was already stopped', self.name)
+                self._refresh()
+
+    def _refresh(self) -> None:
+        cur = get_connection().cursor()
+        cur.execute('SELECT running, succeeded, failed FROM projects WHERE name = :name', {'name': self.name})
+        row = cur.fetchone()
+        cur.close()
+        if row is None:
+            self.running = False
+            return
+        self.running = row['running']
+        self.succeeded = bool(row['succeeded'])
+        self.failed = bool(row['failed'])
 
     def healthcheck(self) -> None:
         # what it should be when there are no healthchecks defined?
@@ -261,8 +346,8 @@ class Project():
 
     @staticmethod
     def get(name: str, *, check: bool=True) -> 'Project | None':
+        con = get_connection()
         cur = con.cursor()
-        cur.row_factory = sqlite3.Row  # type: ignore[assignment]
         cur.execute('SELECT * FROM projects WHERE name = ?', (name,))
         row = cur.fetchone()
         cur.close()
@@ -270,33 +355,31 @@ class Project():
 
     @staticmethod
     def get_all(*, check: bool=True) -> dict[str, 'Project']:
+        con = get_connection()
         cur = con.cursor()
-        cur.row_factory = sqlite3.Row  # type: ignore[assignment]
         cur.execute('SELECT * FROM projects')
         rows = cur.fetchall()
         cur.close()
         return {project.name: project for project in map(lambda row: Project._from_row(row, check=check), rows)}
 
     def remove(self) -> None:
-        cur = con.cursor()
-        cur.execute('BEGIN EXCLUSIVE')
-        cur.execute('DELETE FROM projects WHERE name = :name AND running = FALSE', {'name': self.name})
-        if cur.rowcount != 1:
-            con.rollback()
-            raise AssertionError('Could not delete the project')
-        con.commit()
-        cur.close()
+        with transaction() as cur:
+            cur.execute('DELETE FROM projects WHERE name = :name AND running = FALSE', {'name': self.name})
+            if cur.rowcount != 1:
+                raise AssertionError('Could not delete the project')
 
     def start(self) -> None:
-        cur = con.cursor()
-        cur.execute('BEGIN EXCLUSIVE')
-        cur.execute('UPDATE projects SET running = TRUE WHERE name = :name AND running = FALSE', {'name': self.name})
-        if cur.rowcount != 1:
-            con.rollback()
-            raise AssertionError('Could not mark the project as running')
+        # Claim the project first, so two threads cannot start it at the same time.
+        with transaction() as cur:
+            cur.execute('UPDATE projects SET running = TRUE WHERE name = :name AND running = FALSE', {'name': self.name})
+            if cur.rowcount != 1:
+                raise AssertionError('Could not mark the project as running')
 
-        # files
+        # Writing files and launching processes can be slow, so it happens outside any transaction.
+        self.services = []
+        launched: list[dict[str, Any]] = []
         try:
+            # files
             for file in self.content.get('files', []):
                 file_path = Path(file['path']).expanduser().absolute()
                 if not file_path.exists() or file.get('force', True):
@@ -308,13 +391,8 @@ class Project():
                     else:
                         raise NotImplementedError(file)
                     file_path.write_text(content)
-        except Exception as e:
-            con.rollback()
-            raise e
 
-        # services
-        self.services = []
-        try:
+            # services
             for name, service in self.content['services'].items():
                 # working_dir
                 if working_dir := service.get('working_dir'):
@@ -334,48 +412,55 @@ class Project():
                         start_new_session=True,
                     )
                 proc = subprocess.Popen(service['command'], **popen_args)
-                self.services.append(proc)
+                # we dont delete because for windows we need to retrive the exit code
                 active_popens[proc.pid] = proc
-                cur.execute('INSERT INTO services (project, name, pid, identity) VALUES (:project, :name, :pid, :identity)', {
+                self.services.append(proc)
+                launched.append({
                     'project': self.name,
                     'name': name,
                     'pid': proc.pid,
                     # None if the process already exited; it is then checked by pid only
                     'identity': process_identity(proc.pid),
                 })
-                # we dont delete because for windows we need to retrive the exit code
-                # del proc
+
+            with transaction() as cur:
+                cur.executemany('INSERT INTO services (project, name, pid, identity) VALUES (:project, :name, :pid, :identity)', launched)
         except BaseException:
-            # The rollback forgets the services started so far, so stop them
-            # now: nothing could stop them later and they would hold their ports.
-            con.rollback()
+            # Undo: stop whatever was launched, as nothing could stop it later and
+            # it would hold its ports, then release the claim on the project.
             pids = [proc.pid for proc in self.services]
-            if pids:
-                logger.warning('Could not start project %s, stopping its started services: %s', self.name, pids)
-                terminate_processes(pids)
-                forget_processes(pids)
+            try:
+                if pids:
+                    logger.warning('Could not start project %s, stopping its started services: %s', self.name, pids)
+                    terminate_processes(pids)
+                    forget_processes(pids)
+            finally:
+                with transaction() as cur:
+                    cur.execute('DELETE FROM services WHERE project = :project', {'project': self.name})
+                    cur.execute('UPDATE projects SET running = FALSE WHERE name = :name', {'name': self.name})
             raise
-        con.commit()
-        cur.close()
         self.running = True
 
     def stop(self, stopped: list[dict[str, Any]]=[]) -> None:
         # FIXME: consider only main process exiting with exit code 0 as success
-        self.succeeded = len(stopped) != 0 and all(process['pid'] in exit_statuses for process in stopped) and all(exit_statuses[process['pid']] == 0 for process in stopped)
-        self.failed = any(process['pid'] in exit_statuses and exit_statuses[process['pid']] != 0 for process in stopped)
-        cur = con.cursor()
-        cur.row_factory = sqlite3.Row  # type: ignore[assignment]
-        cur.execute('BEGIN EXCLUSIVE')
-        cur.execute('UPDATE projects SET running = FALSE, succeeded = :succeeded, failed = :failed WHERE name = :name AND running = TRUE', {
-            'name': self.name,
-            'succeeded': self.succeeded,
-            'failed': self.failed,
-        })
-        if cur.rowcount != 1:
-            con.rollback()
-            raise AssertionError(f'Could not mark the project {self.name} as stopped ({cur.rowcount} != 1)')
-        cur.execute('SELECT * FROM services WHERE project = :project', {'project': self.name})
-        rows = cur.fetchall()
+        # Look each status up once: another thread may forget it at any time.
+        statuses = [exit_statuses.get(process['pid']) for process in stopped]
+        self.succeeded = len(statuses) != 0 and all(status == 0 for status in statuses)
+        self.failed = any(status is not None and status != 0 for status in statuses)
+        with transaction() as cur:
+            cur.execute('UPDATE projects SET running = FALSE, succeeded = :succeeded, failed = :failed WHERE name = :name AND running = TRUE', {
+                'name': self.name,
+                'succeeded': self.succeeded,
+                'failed': self.failed,
+            })
+            if cur.rowcount != 1:
+                raise ProjectNotRunning(f'Could not mark the project {self.name} as stopped ({cur.rowcount} != 1)')
+            cur.execute('SELECT * FROM services WHERE project = :project', {'project': self.name})
+            rows = cur.fetchall()
+            cur.execute('DELETE FROM services WHERE project = :project', {'project': self.name})
+
+        # Stopping can take a while (see TERMINATE_TIMEOUT), so it happens after the
+        # commit, when the database is no longer locked.
         stopped_names = {process['name'] for process in stopped}
         running_pids = []
         for row in rows:
@@ -386,10 +471,6 @@ class Project():
                 logger.debug('Not killing process which is no longer running: %s', dict(row))
                 continue
             running_pids.append(row['pid'])
-        cur.execute('DELETE FROM services WHERE project = :project', {'project': self.name})
-        con.commit()
-        cur.close()
-        # after the commit, so that the database is not locked while waiting
         terminate_processes(running_pids)
         forget_processes([row['pid'] for row in rows])
         self.running = False
