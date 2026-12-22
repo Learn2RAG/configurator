@@ -8,7 +8,7 @@ import sys
 
 import psutil
 
-from .. import CREATE_TIME_TOLERANCE, Project, active_popens, con, exit_statuses, process_running, process_start, same_process_start
+from .. import CREATE_TIME_TOLERANCE, Project, active_popens, con, exit_statuses, process_running, process_identity, same_process_identity
 
 
 data_dir = pathlib.Path(__file__).parent.resolve() / 'data'
@@ -131,19 +131,19 @@ class ComposeTestCase(unittest.TestCase):
         assert not self.project.running
         assert con.execute('SELECT COUNT(*) FROM services WHERE project = ?', (name,)).fetchone() == (0,)
 
-    def test_process_running_process_start(self) -> None:
+    def test_process_running_process_identity(self) -> None:
         pid = os.getpid()
-        start = process_start(pid)
-        assert start is not None
+        identity = process_identity(pid)
+        assert identity is not None
         assert process_running(pid)
-        assert process_running(pid, start)
+        assert process_running(pid, identity)
         # same pid, but another process
         assert not process_running(pid, 'time:0.0')
 
-    def test_same_process_start(self) -> None:
-        assert same_process_start('time:1000.0', 'time:1000.5')
-        assert not same_process_start('time:1000.0', 'time:1002.0')
-        assert same_process_start('time:1000.0', 'time:999.5')
+    def test_same_process_identity(self) -> None:
+        assert same_process_identity('time:1000.0', 'time:1000.5')
+        assert not same_process_identity('time:1000.0', 'time:1002.0')
+        assert same_process_identity('time:1000.0', 'time:999.5')
 
     @unittest.skipUnless(hasattr(os, 'getuid') and os.getuid() != 0, 'needs POSIX and a non-root user')
     def test_process_running_other_user_without_create_time(self) -> None:
@@ -157,10 +157,10 @@ class ComposeTestCase(unittest.TestCase):
         self.project = Project.create(get_yaml_path('sleep'), name)
         assert self.project is not None
         self.project.start()
-        pid, start = con.execute(
-            'SELECT pid, process_start FROM services WHERE project = ?', (name,)).fetchone()
-        assert start == process_start(pid)
-        con.execute("UPDATE services SET process_start = 'time:0.0' WHERE project = ?", (name,))
+        pid, identity = con.execute(
+            'SELECT pid, identity FROM services WHERE project = ?', (name,)).fetchone()
+        assert identity == process_identity(pid)
+        con.execute("UPDATE services SET identity = 'time:0.0' WHERE project = ?", (name,))
         con.commit()
         return psutil.Process(pid)
 

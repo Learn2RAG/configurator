@@ -52,7 +52,7 @@ CREATE TABLE IF NOT EXISTS services (
   pid INTEGER NOT NULL
 );
 ''', '''
-ALTER TABLE services ADD process_start TEXT;
+ALTER TABLE services ADD identity TEXT;
 ''']
 
 # How far a process's start time may differ from the recorded one before the
@@ -121,14 +121,14 @@ def init_db(con: sqlite3.Connection) -> None:
             logger.debug('Database initialization: %s', e)
 
 
-def process_start(pid: int) -> str | None:
+def process_identity(pid: int) -> str | None:
     """A key that identifies the process `pid` among all processes that ever
     had this pid, or None if there is no such process.
 
     It is the process's start time from psutil's create_time(), the same on
     every operating system. On Linux that time is derived from the wall clock
     and shifts when the system clock is set (NTP, manually), so start times
-    are compared with a tolerance (see same_process_start).
+    are compared with a tolerance (see same_process_identity).
     """
     try:
         return f'time:{psutil.Process(pid).create_time()!r}'
@@ -136,20 +136,20 @@ def process_start(pid: int) -> str | None:
         return None
 
 
-def same_process_start(recorded: str, current: str) -> bool:
+def same_process_identity(recorded: str, current: str) -> bool:
     if recorded.startswith('time:') and current.startswith('time:'):
         return abs(float(recorded[5:]) - float(current[5:])) <= CREATE_TIME_TOLERANCE
     return recorded == current
 
 
-def process_running(pid: int, start: str | None = None) -> bool:
+def process_running(pid: int, identity: str | None = None) -> bool:
     """Whether the process recorded as `pid` is still running.
 
     The operating system reuses pids, e.g. after a reboot or when the
-    configurator was not shut down cleanly. When the start of the process
-    (see process_start) was recorded with the pid, a process with that pid
-    but another start is a different process and the recorded one is gone.
-    Without a recorded start, a pid owned by another user counts as reused
+    configurator was not shut down cleanly. When the identity of the process
+    (see process_identity) was recorded with the pid, a process with that pid
+    but another identity is a different process and the recorded one is gone.
+    Without a recorded identity, a pid owned by another user counts as reused
     (POSIX only).
     """
     # I comment it because it seems for windows kill(pid,0) does not work
@@ -162,13 +162,13 @@ def process_running(pid: int, start: str | None = None) -> bool:
     #     return process.is_running()
     try:
         process = psutil.Process(pid)
-        if start is not None:
-            current = process_start(pid)
-            if current is None or not same_process_start(start, current):
+        if identity is not None:
+            current = process_identity(pid)
+            if current is None or not same_process_identity(identity, current):
                 logger.debug('Pid %s was reused by another process, treating the recorded process as stopped', pid)
                 return False
         elif hasattr(os, 'getuid') and process.uids().real != os.getuid():
-            # No start was recorded (rows from older versions). Our services
+            # No identity was recorded (rows from older versions). Our services
             # run as our own user, so a pid owned by another user was reused,
             # e.g. by a system process after a reboot.
             logger.debug('Pid %s is owned by uid %s, treating the recorded process as stopped', pid, process.uids().real)
@@ -262,7 +262,7 @@ class Project():
                     if ret is not None:
                         exit_statuses[pid] = ret
 
-        if stopped := list(filter(lambda row: not process_running(row['pid'], row['process_start']), rows)):
+        if stopped := list(filter(lambda row: not process_running(row['pid'], row['identity']), rows)):
             logger.info('Stopping project %s due to stopped services: %s', self.name, [row['name'] for row in stopped])
             self.stop(stopped=stopped)
 
@@ -347,12 +347,12 @@ class Project():
                 proc = subprocess.Popen(service['command'], **popen_args)
                 self.services.append(proc)
                 active_popens[proc.pid] = proc
-                cur.execute('INSERT INTO services (project, name, pid, process_start) VALUES (:project, :name, :pid, :process_start)', {
+                cur.execute('INSERT INTO services (project, name, pid, identity) VALUES (:project, :name, :pid, :identity)', {
                     'project': self.name,
                     'name': name,
                     'pid': proc.pid,
                     # None if the process already exited; it is then checked by pid only
-                    'process_start': process_start(proc.pid),
+                    'identity': process_identity(proc.pid),
                 })
                 # we dont delete because for windows we need to retrive the exit code
                 # del proc
@@ -392,7 +392,7 @@ class Project():
         for row in rows:
             if row['name'] in stopped_names:
                 continue
-            if not process_running(row['pid'], row['process_start']):
+            if not process_running(row['pid'], row['identity']):
                 # never kill whatever process reuses the pid now
                 logger.debug('Not killing process which is no longer running: %s', dict(row))
                 continue
