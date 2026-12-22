@@ -17,7 +17,7 @@ SHAREPOINT = {
     'user_auth_type': 'oauth',
     'client_id': 'sp_client',
     'client_secret': 'sp_secret',
-    'tenant_id': 'contoso.onmicrosoft.com',
+    'tenant_id': 'example.onmicrosoft.com',
 }
 
 

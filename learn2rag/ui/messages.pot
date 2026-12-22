@@ -873,7 +873,7 @@ msgid "Welcome"
 msgstr ""
 
 msgctxt "flash"
-msgid "With OAuth, tenant_id must be a concrete tenant (GUID or domain such as contoso.onmicrosoft.com), not common, organizations or consumers."
+msgid "With OAuth, tenant_id must be a concrete tenant (GUID or domain such as example.onmicrosoft.com), not common, organizations or consumers."
 msgstr ""
 
 msgctxt "flash"

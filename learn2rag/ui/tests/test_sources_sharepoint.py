@@ -70,7 +70,7 @@ class SharepointSourceFormTestCase(unittest.TestCase):
 
     def test_oauth_with_guid_or_domain_is_saved(self) -> None:
         self._post(tenant_id='00000000-0000-0000-0000-000000000001')
-        self._post(tenant_id='contoso.onmicrosoft.com')
+        self._post(tenant_id='example.onmicrosoft.com')
         self.assertEqual(len(self._sources()), 2)
 
     def test_without_oauth_common_stays_allowed(self) -> None:

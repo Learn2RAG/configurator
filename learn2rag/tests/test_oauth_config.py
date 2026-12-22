@@ -40,7 +40,7 @@ SHAREPOINT = {
     'user_auth_type': 'oauth',
     'client_id': 'sp_client',
     'client_secret': 'sp_secret',
-    'tenant_id': 'contoso.onmicrosoft.com',
+    'tenant_id': 'example.onmicrosoft.com',
     'site_id': 'site',
     'document_library_id': 'library',
 }
@@ -61,7 +61,7 @@ def test_sharepoint_uses_microsoft_defaults_and_credentials_of_the_data_source()
         'client_id': 'sp_client',
         'client_secret': 'sp_secret',
         'server_metadata_url':
-            'https://login.microsoftonline.com/contoso.onmicrosoft.com/v2.0/.well-known/openid-configuration',
+            'https://login.microsoftonline.com/example.onmicrosoft.com/v2.0/.well-known/openid-configuration',
         'client_kwargs': {'scope': 'openid profile'},
         'authorize_params': {'prompt': 'select_account'},
     }

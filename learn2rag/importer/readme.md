@@ -369,7 +369,7 @@ Loads documents from a SharePoint document library using App-Only authentication
 
 Users log in with their Microsoft account in the chat. The login uses the same app registration
 (`client_id`, `client_secret`) and `tenant_id` as the import. `site_id` is required, and `tenant_id`
-must be a concrete tenant (GUID or domain such as `contoso.onmicrosoft.com`, not `common`). For each
+must be a concrete tenant (GUID or domain such as `example.onmicrosoft.com`, not `common`). For each
 chat request the permissions are checked with the app token, so the app additionally needs the
 application permissions `Files.Read.All` and `Directory.Read.All`.
 
@@ -403,7 +403,7 @@ logs in again.
 ```json
 {
     "metadata": {
-        "source": "https://contoso.sharepoint.com/sites/HR/Policies/leave-policy.pdf",
+        "source": "https://example.sharepoint.com/sites/HR/Policies/leave-policy.pdf",
         "loader_id": "sp_policies",
         "content_hash": "d3f1a2...",
         "file_name": "leave-policy.pdf",

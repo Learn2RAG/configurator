@@ -402,7 +402,7 @@ def create_app(config: dict[str, Any]={}) -> Flask:
                 flash(pgettext('flash', 'With OAuth, the field site_id is required.'), 'error')
                 return redirect(url_for('sources_list'))
             if data.tenant_id.lower() in SHAREPOINT_TENANT_PLACEHOLDERS:
-                flash(pgettext('flash', 'With OAuth, tenant_id must be a concrete tenant (GUID or domain such as contoso.onmicrosoft.com), not common, organizations or consumers.'), 'error')
+                flash(pgettext('flash', 'With OAuth, tenant_id must be a concrete tenant (GUID or domain such as example.onmicrosoft.com), not common, organizations or consumers.'), 'error')
                 return redirect(url_for('sources_list'))
         learn2rag.data.create_entry(app.instance_path, 'sources', data.model_dump())
         flash(pgettext('flash', 'Added a new data source configuration: %(label)s', label=data.label))
