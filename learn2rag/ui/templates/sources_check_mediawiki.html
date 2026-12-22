@@ -1,0 +1,9 @@
+{% if ok %}
+<div class="alert alert-success">
+  {{gettext('Connection to the provided URL confirmed.')}}
+</div>
+{% else %}
+<div class="alert alert-danger">
+  {{gettext('Possible issue: %(message)s', message=message)}}
+</div>
+{% endif %}

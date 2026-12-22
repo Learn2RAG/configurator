@@ -3,7 +3,7 @@
   <p>{{ pgettext('firststep', 'Do you want to add a folder now?') }}</p>
   <hr/>
 
-  <p class="text-danger small fw-bold mb-3">{{ pgettext('firststep', 'All the files in this directory would be imported. That can take some time.') }}</p>
+  <p class="alert alert-danger mb-3">{{ pgettext('firststep', 'All the files in this directory would be imported after you create a pipeline. That can take some time.') }}</p>
 
   <div class="btn-toolbar mb-3" role="toolbar">
     <div class="input-group">
@@ -14,8 +14,10 @@
         <button type="submit" class="btn btn-primary" title="{{ pgettext('tooltip', 'Import all documents from the %(docs_dir)s folder', docs_dir=docs_dir) }}">🪄 {{ pgettext('firststep', 'Yes, add my <code>%(docs_dir)s</code> folder', docs_dir=docs_dir) }}</button>
       </form>
     </div>
+    {% if request.path != '/sources' %}
     <div class="btn-group me-2" role="group">
       <a href="{{ url_for('sources_list') }}" class="btn btn-link" id="firststeps_sources_more" title="{{pgettext('tooltip', 'Show all types of data sources you can add')}}">{{ pgettext('firststep', 'More options') }}</a>
     </div>
+    {% endif %}
   </div>
 </div>
