@@ -21,7 +21,8 @@ OPTIMIZATION_STRATEGIES: Dict[str, Callable[..., Any]] = {
 
 def load_previous_config(results_path: pathlib.Path) -> Dict[str, Any] | None:
     if results_path.is_file():
-        return json.loads(results_path.read_text()).get("best_config_raw")
+        previous_config: Dict[str, Any] | None = json.loads(results_path.read_text()).get("best_config_raw")
+        return previous_config
     return None
 
 #TODO : now we need to copy the dataset to here manually it should consider in installation maybe !
