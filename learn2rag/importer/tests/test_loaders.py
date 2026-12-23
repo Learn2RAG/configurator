@@ -470,6 +470,58 @@ class IsSameSiteTestCase(unittest.TestCase):
         # Fragment-only links resolve to the same page and remain on-site
         self.assertTrue(_is_same_site("https://example.com/docs/page#section", "https://example.com/docs/"))
 
+    def test_start_page_means_its_folder(self) -> None:
+        # Starting a crawl at a page crawls the folder that page is in
+        self.assertTrue(_is_same_site("https://example.com/page2.html", "https://example.com/index.html"))
+        self.assertTrue(_is_same_site("https://example.com/sub/page3.html", "https://example.com/index.html"))
+        self.assertTrue(_is_same_site("https://example.com/docs/b.html", "https://example.com/docs/a.html"))
+        self.assertFalse(_is_same_site("https://example.com/blog/post", "https://example.com/docs/a.html"))
+
+    def test_folder_without_trailing_slash(self) -> None:
+        self.assertTrue(_is_same_site("https://example.com/docs/guide", "https://example.com/docs"))
+        self.assertTrue(_is_same_site("https://example.com/docs", "https://example.com/docs"))
+        # A sibling that merely shares the prefix is a different folder
+        self.assertFalse(_is_same_site("https://example.com/docs-old/guide", "https://example.com/docs"))
+
+    def test_different_port_is_another_site(self) -> None:
+        self.assertFalse(_is_same_site("http://localhost:9/page", "http://localhost:7339/index.html"))
+
+    def test_dotted_folder_is_not_a_page(self) -> None:
+        # '/docs/v1.2' is a folder, so the crawl stays in it instead of covering all of '/docs/'
+        self.assertTrue(_is_same_site("https://example.com/docs/v1.2/page", "https://example.com/docs/v1.2"))
+        self.assertTrue(_is_same_site("https://example.com/docs/v1.2", "https://example.com/docs/v1.2"))
+        self.assertFalse(_is_same_site("https://example.com/docs/other", "https://example.com/docs/v1.2"))
+        self.assertFalse(_is_same_site("https://example.com/docs/v1.3/page", "https://example.com/docs/v1.2"))
+
+    def test_page_extensions_mean_their_folder(self) -> None:
+        self.assertTrue(_is_same_site("https://example.com/docs/b", "https://example.com/docs/index.php"))
+        self.assertTrue(_is_same_site("https://example.com/docs/b", "https://example.com/docs/Index.HTM"))
+        self.assertFalse(_is_same_site("https://example.com/blog/b", "https://example.com/docs/index.aspx"))
+
+
+def _failing_site_get(failures: Dict[str, Any]) -> Any:
+    """A fake requests.get for a site whose home page links to '/ok' and to each path in failures.
+
+    A failure is 'timeout' or an HTTP status code.
+    """
+    links = "".join(f'<a href="{path}">{path}</a>' for path in ["/ok", *failures])
+    pages = {
+        "https://example.com/": f"<html><body><p>Home</p>{links}</body></html>",
+        "https://example.com/ok": "<html><body><p>OK page</p></body></html>",
+    }
+
+    def fake_get(url: str, **kwargs: Any) -> MagicMock:
+        failure = failures.get(url.removeprefix("https://example.com"))
+        if failure == "timeout":
+            raise requests.exceptions.ReadTimeout("read timed out")
+        if failure is not None:
+            response = _make_response("Error", status_code=failure)
+            response.raise_for_status.side_effect = requests.exceptions.HTTPError(f"{failure} Error", response=response)
+            return response
+        return _make_response(pages[url])
+
+    return fake_get
+
 
 def _make_response(text: str, status_code: int = 200) -> MagicMock:
     """Helper: creates a fake requests.Response."""
@@ -561,6 +613,155 @@ class HtmlLoaderDepthMinusOneTestCase(unittest.TestCase):
             self.assertEqual(doc.metadata.get("loader_id"), "test_meta")
             self.assertIn("content_hash", doc.metadata)
             self.assertEqual(doc.metadata.get("loader_type"), "HTMLLoader")
+
+
+class HtmlLoaderCrawlRobustnessTestCase(unittest.TestCase):
+    """Broken links, duplicate pages and fragments during a crawl, with mocked HTTP requests."""
+
+    PAGES = {
+        "https://example.com/": """<html><body><p>Home page</p>
+            <a href="https://broken.example.com/">Broken (listed first)</a>
+            <a href="/missing">Missing page</a>
+            <a href="/index.html">Home again</a>
+            <a href="/about#team">About, team section</a>
+            <a href="/about">About</a>
+        </body></html>""",
+        "https://example.com/about": "<html><body><p>About page</p></body></html>",
+    }
+    # Same HTML as the home page: '/' and '/index.html' are one page
+    PAGES["https://example.com/index.html"] = PAGES["https://example.com/"]
+
+    def _fake_get(self, url: str, **kwargs: Any) -> MagicMock:
+        if url == "https://broken.example.com/":
+            raise requests.exceptions.ConnectionError("connection refused")
+        if url not in self.PAGES:
+            response = _make_response("Not found", status_code=404)
+            response.raise_for_status.side_effect = requests.exceptions.HTTPError("404 Not Found")
+            return response
+        return _make_response(self.PAGES[url])
+
+    @patch("learn2rag.importer.loaders.html_loader.requests.get")
+    def test_broken_links_do_not_stop_the_crawl(self, mock_get: MagicMock) -> None:
+        mock_get.side_effect = self._fake_get
+        skipped: Set[str] = set()
+        docs = load_html_content("https://example.com/", depth=1, loader_id="test", skipped=skipped)
+
+        sources = {doc.metadata["source"] for doc in docs}
+        self.assertIn("https://example.com/about", sources, "links after the broken ones were still crawled")
+        self.assertIn("https://broken.example.com/", skipped)
+        self.assertIn("https://example.com/missing", skipped)
+
+    @patch("learn2rag.importer.loaders.html_loader.requests.get")
+    def test_unreachable_start_page_still_raises(self, mock_get: MagicMock) -> None:
+        mock_get.side_effect = self._fake_get
+        with self.assertRaises(LoaderAccessError):
+            load_html_content("https://broken.example.com/", depth=1, loader_id="test")
+
+    @patch("learn2rag.importer.loaders.html_loader.requests.get")
+    def test_same_page_under_two_urls_is_loaded_once(self, mock_get: MagicMock) -> None:
+        mock_get.side_effect = self._fake_get
+        docs = load_html_content("https://example.com/", depth=-1, loader_id="test")
+
+        sources = [doc.metadata["source"] for doc in docs]
+        self.assertEqual(sorted(sources), ["https://example.com/", "https://example.com/about"])
+
+    @patch("learn2rag.importer.loaders.html_loader.requests.get")
+    def test_fragment_links_are_not_fetched_again(self, mock_get: MagicMock) -> None:
+        mock_get.side_effect = self._fake_get
+        load_html_content("https://example.com/", depth=-1, loader_id="test")
+
+        fetched = [call.args[0] for call in mock_get.call_args_list]
+        self.assertEqual(fetched.count("https://example.com/about"), 1)
+        self.assertNotIn("https://example.com/about#team", fetched)
+
+    @patch("learn2rag.importer.loaders.html_loader.requests.get")
+    def test_identical_pages_with_relative_links_are_both_followed(self, mock_get: MagicMock) -> None:
+        # Same HTML, but 'p.html' resolves to a different page in each folder
+        index = '<html><body><p>Index</p><a href="p.html">Page</a></body></html>'
+        pages = {
+            "https://example.com/": '<html><body><p>Home</p><a href="/de/">DE</a><a href="/en/">EN</a></body></html>',
+            "https://example.com/de/": index,
+            "https://example.com/en/": index,
+            "https://example.com/de/p.html": "<html><body><p>Deutsch</p></body></html>",
+            "https://example.com/en/p.html": "<html><body><p>English</p></body></html>",
+        }
+        mock_get.side_effect = lambda url, **kwargs: _make_response(pages[url])
+        docs = load_html_content("https://example.com/", depth=-1, loader_id="test")
+
+        sources = {doc.metadata["source"] for doc in docs}
+        self.assertIn("https://example.com/de/p.html", sources)
+        self.assertIn("https://example.com/en/p.html", sources)
+
+    @patch("learn2rag.importer.loaders.html_loader.requests.get")
+    def test_duplicate_first_seen_at_depth_limit_is_still_followed(self, mock_get: MagicMock) -> None:
+        # The hub is reached at the depth limit via /x, then with depth left under its other URL
+        hub = '<html><body><p>Hub</p><a href="/deep">Deep</a></body></html>'
+        pages = {
+            "https://example.com/": '<html><body><p>Home</p><a href="/x">X</a><a href="/hub/">Hub</a></body></html>',
+            "https://example.com/x": '<html><body><p>X</p><a href="/hub/index.html">Hub</a></body></html>',
+            "https://example.com/hub/index.html": hub,
+            "https://example.com/hub/": hub,
+            "https://example.com/deep": "<html><body><p>Deep page</p></body></html>",
+        }
+        mock_get.side_effect = lambda url, **kwargs: _make_response(pages[url])
+        docs = load_html_content("https://example.com/", depth=2, loader_id="test")
+
+        self.assertIn("https://example.com/deep", {doc.metadata["source"] for doc in docs})
+
+    @patch("learn2rag.importer.loaders.html_loader.requests.get")
+    def test_temporary_failures_are_reported_as_unreachable(self, mock_get: MagicMock) -> None:
+        mock_get.side_effect = _failing_site_get({"/slow": "timeout", "/error": 500, "/busy": 429, "/gone": 404})
+        unreachable: Set[str] = set()
+        docs = load_html_content("https://example.com/", depth=-1, loader_id="test", unreachable=unreachable)
+
+        self.assertEqual(unreachable, {"https://example.com/slow", "https://example.com/error", "https://example.com/busy"})
+        self.assertIn("https://example.com/ok", {doc.metadata["source"] for doc in docs})
+        self.assertTrue(all(call.kwargs.get("timeout") for call in mock_get.call_args_list), "every request has a timeout")
+
+    @patch("learn2rag.importer.loaders.html_loader.requests.get")
+    def test_page_linking_to_itself_is_loaded_once(self, mock_get: MagicMock) -> None:
+        # Page G links to itself in every common form; the crawl must not loop
+        g = """<html><body><p>Page G</p>
+            <a href="g.html">Self, relative</a>
+            <a href="./g.html">Self, dot</a>
+            <a href="https://example.com/dir/g.html">Self, absolute</a>
+            <a href="#top">Self, fragment</a>
+            <a href="">Self, empty</a>
+        </body></html>"""
+        mock_get.side_effect = lambda url, **kwargs: _make_response(g)
+
+        for depth in (-1, 3):
+            with self.subTest(depth=depth):
+                mock_get.reset_mock()
+                docs = load_html_content("https://example.com/dir/g.html", depth=depth, loader_id="test")
+
+                self.assertEqual([doc.metadata["source"] for doc in docs], ["https://example.com/dir/g.html"])
+                self.assertEqual(mock_get.call_count, 1, "G is fetched only once")
+
+    @patch("learn2rag.importer.loaders.html_loader.requests.get")
+    def test_start_page_in_folder_crawls_its_siblings(self, mock_get: MagicMock) -> None:
+        # Starting at /dir1/page1.html crawls the folder /dir1/, and nothing outside it
+        pages = {
+            "https://example.org/dir1/page1.html": """<html><body><p>Page 1</p>
+                <a href="page2.html">Sibling</a>
+                <a href="sub/page3.html">Subfolder</a>
+                <a href="/dir2/other.html">Other folder</a>
+                <a href="/">Site root</a>
+            </body></html>""",
+            "https://example.org/dir1/page2.html": "<html><body><p>Page 2</p></body></html>",
+            "https://example.org/dir1/sub/page3.html": "<html><body><p>Page 3</p></body></html>",
+            "https://example.org/dir2/other.html": "<html><body><p>Other</p></body></html>",
+            "https://example.org/": "<html><body><p>Root</p></body></html>",
+        }
+        mock_get.side_effect = lambda url, **kwargs: _make_response(pages[url])
+        skipped: Set[str] = set()
+        docs = load_html_content("https://example.org/dir1/page1.html", depth=-1, loader_id="test", skipped=skipped)
+
+        self.assertEqual(
+            sorted(doc.metadata["source"] for doc in docs),
+            ["https://example.org/dir1/page1.html", "https://example.org/dir1/page2.html", "https://example.org/dir1/sub/page3.html"],
+        )
+        self.assertEqual(skipped, {"https://example.org/dir2/other.html", "https://example.org/"})
 
 
 # ---------------------------------------------------------------------------
@@ -706,6 +907,59 @@ class DeltaBySourceTestCase(unittest.TestCase):
         deleted = self.mock_delete.call_args[0][1]
         self.assertCountEqual(deleted, ["a.txt", "b.txt"])
         self.mock_update.assert_not_called()
+
+    # -- incomplete load ---------------------------------------------------
+
+    def test_incomplete_load_keeps_missing_sources(self) -> None:
+        """With allow_delete=False, missing sources are kept but changes still applied."""
+        existing_map = {"changed.txt": "hash_c_old", "missing.txt": "hash_m"}
+        all_docs = [_doc("changed.txt", "hash_c_new")]
+
+        self._delta_by_source(all_docs, existing_map, "loader1", _USER_CONFIG, _OPT_CONFIG, allow_delete=False)
+
+        self.mock_delete.assert_not_called()
+        updated_sources = {d.metadata["source"] for d in self.mock_update.call_args[0][1]}
+        self.assertEqual(updated_sources, {"changed.txt"})
+
+
+class HtmlDeltaUnreachablePagesTestCase(unittest.TestCase):
+    """A delta crawl that misses an indexed page only temporarily must not delete anything."""
+
+    def _run_delta(self, failures: Dict[str, Any], indexed: List[str]) -> MagicMock:
+        from ..loaders.process_loaders import process_delta_imports
+
+        with patch("learn2rag.importer.loaders.html_loader.requests.get", side_effect=_failing_site_get(failures)), \
+                patch("learn2rag.importer.loaders.process_loaders.get_documents",
+                      return_value={f"https://example.com{path}": "old_hash" for path in indexed}), \
+                patch("learn2rag.importer.loaders.process_loaders.update_documents"), \
+                patch("learn2rag.importer.loaders.process_loaders.index"), \
+                patch("learn2rag.importer.loaders.process_loaders.delete_documents") as mock_delete:
+            process_delta_imports(
+                config_entries=[{"loader_type": "HTMLLoader", "loader_id": "web", "url": "https://example.com/", "depth": -1}],
+                user_config=_USER_CONFIG,
+                opt_config=_OPT_CONFIG,
+                import_state=MagicMock(),
+                progress=None,
+            )
+        return mock_delete
+
+    def test_timeout_of_indexed_page_deletes_nothing(self) -> None:
+        # '/removed' really is gone, but '/slow' may hide more pages: wait for a complete crawl
+        mock_delete = self._run_delta({"/slow": "timeout"}, indexed=["/", "/ok", "/slow", "/removed"])
+        mock_delete.assert_not_called()
+
+    def test_server_error_of_indexed_page_deletes_nothing(self) -> None:
+        mock_delete = self._run_delta({"/error": 503}, indexed=["/", "/ok", "/error", "/removed"])
+        mock_delete.assert_not_called()
+
+    def test_not_found_page_is_deleted(self) -> None:
+        mock_delete = self._run_delta({"/gone": 404}, indexed=["/", "/ok", "/gone"])
+        self.assertEqual(mock_delete.call_args[0][1], ["https://example.com/gone"])
+
+    def test_unreachable_page_never_indexed_does_not_block_deletes(self) -> None:
+        # A dead link that was never imported must not keep removed pages forever
+        mock_delete = self._run_delta({"/slow": "timeout"}, indexed=["/", "/ok", "/removed"])
+        self.assertEqual(mock_delete.call_args[0][1], ["https://example.com/removed"])
 
 
 class JiraLoaderUnitTestCase(unittest.TestCase):
@@ -917,6 +1171,51 @@ class MediaWikiLoaderUnitTestCase(unittest.TestCase):
         self.assertIn("https://wiki.example.com/?curid=2", sources)
         self.assertTrue(all(doc.metadata.get("loader") == "MediaWikiLoader" for doc in docs))
         self.assertTrue(all("content_hash" in doc.metadata for doc in docs))
+
+    @patch("learn2rag.importer.loaders.mediawiki_loader.requests.Session")
+    @patch("learn2rag.importer.loaders.mediawiki_loader._resolve_api_url", return_value="https://wiki.example.com/api.php")
+    def test_load_from_mediawiki_falls_back_to_wikitext(
+        self,
+        mock_resolve_api: MagicMock,
+        mock_session_cls: MagicMock,
+    ) -> None:
+        """Wikis without the TextExtracts extension return no "extract"; use the page source, not just the title."""
+        mock_session = MagicMock()
+        mock_session_cls.return_value = mock_session
+        allpages = _make_json_response({"query": {"allpages": [{"pageid": 1, "title": "Main Page"}, {"pageid": 2, "title": "Empty"}]}})
+        pages_payload = _make_json_response(
+            {
+                "query": {
+                    "pages": [
+                        {
+                            "pageid": 1,
+                            "ns": 0,
+                            "title": "Main Page",
+                            "revisions": [{
+                                "timestamp": "2026-08-10T11:00:00Z",
+                                "slots": {"main": {"contentmodel": "wikitext", "content": "<strong>MediaWiki has been installed.</strong>"}},
+                            }],
+                        },
+                        {
+                            "pageid": 2,
+                            "ns": 0,
+                            "title": "Empty",
+                            "revisions": [{"timestamp": "2026-08-10T12:00:00Z", "slots": {"main": {"content": ""}}}],
+                        },
+                    ]
+                }
+            }
+        )
+        mock_session.get.side_effect = [allpages, pages_payload]
+
+        docs = load_from_mediawiki(base_url="https://wiki.example.com", loader_id="wiki_test", namespaces=[0])
+
+        contents = {doc.metadata["title"]: doc.page_content for doc in docs}
+        self.assertEqual(contents["Main Page"], "<strong>MediaWiki has been installed.</strong>")
+        # Nothing at all to import: the title is still better than dropping the page
+        self.assertEqual(contents["Empty"], "Empty")
+        _, kwargs = mock_session.get.call_args
+        self.assertIn("content", kwargs["params"]["rvprop"].split("|"))
 
     @patch("learn2rag.importer.loaders.mediawiki_loader.requests.Session")
     @patch("learn2rag.importer.loaders.mediawiki_loader._resolve_api_url", return_value="https://wiki.example.com/api.php")
