@@ -20,4 +20,5 @@ fi
 echo ========================================
 echo Starting Learn2RAG...
 LEARN2RAG_PATH=. \
+RAGAS_DO_NOT_TRACK=true \
 ./configurator

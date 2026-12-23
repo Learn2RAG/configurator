@@ -10,6 +10,7 @@ echo Downloading the embedding model, the first time this takes a while...
 if %ERRORLEVEL% neq 0 echo Downloading the embedding model failed, imports will try again
 
 echo Starting Learn2RAG...
+set "RAGAS_DO_NOT_TRACK=true"
 .\configurator
 
 goto :eof
