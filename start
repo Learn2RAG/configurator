@@ -2,4 +2,5 @@
 set -eu
 FLASK_DEBUG=1 \
 LEARN2RAG_PATH=. \
+RAGAS_DO_NOT_TRACK=true \
 ./configurator
